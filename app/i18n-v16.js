@@ -3,7 +3,7 @@
 const V16K=['lookQ','childQ','touch','voice','cityQ','cityPh','cityHelp','personDef'];
 const V16T={
 en:[
-  'Choose a routine name, icon and color',
+  'Choose a Routine Name, Icon and Color',
   "Person's name (optional)",
   'Touch only (tap Done, no mic)',
   'Voice + Touch (say "I am done" or tap Done)',

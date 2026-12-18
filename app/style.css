@@ -89,3 +89,22 @@ button.ghost{background:transparent;border:0;color:#64748b;padding:12px;font-siz
 
 .banner[hidden],#homeBtn[hidden],.pausedBanner[hidden]{display:none}
 #run .row3 button:disabled{opacity:.4}
+
+/* v1.2.18: Round 3 QA polish — validation, empty profiles state, Simple mode home-screen buttons, direct A2HS modal */
+.fieldErr{display:block;color:#dc2626;font-size:.9em;margin-top:4px;font-weight:500}
+.fieldErr[hidden]{display:none}
+input.inputErr{border:2px solid #dc2626!important;outline:none}
+.emptyState{background:#fff;border:2px dashed #c7c7f0;border-radius:18px;padding:24px 16px;text-align:center;margin:12px 0}
+.emptyState p{font-size:1.15em;color:#475569;margin:0 0 14px}
+.childRow{display:flex;gap:8px;align-items:stretch;margin:12px 0}
+.childRow .childStart{flex:1;margin:0!important}
+.childHsBtn{flex:0 0 58px;font-size:1.5em;border-radius:20px;border:2px solid #c7c7f0;background:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.childHsBtn:active{transform:scale(.96)}
+.childHsAllWrap{margin:16px 0 8px}
+.childHsAllBtn{display:block;width:100%;font-size:1.05em;font-weight:600;padding:14px 16px;border-radius:16px;border:2px solid #4f46e5;background:#eef2ff;color:#312e81;cursor:pointer}
+.hsModalIn{max-height:88vh;overflow-y:auto}
+.hsModalHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.hsModalHead h3{margin:0;font-size:1.2em}
+.hsCloseBtn{border:0;background:#eef2ff;color:#312e81;border-radius:999px;width:36px;height:36px;font-size:1.1em;padding:0;cursor:pointer}
+.hsModalIn .bigicon{width:96px;height:96px;line-height:96px;font-size:3em;border-radius:22px;margin:10px auto}
+.askIn input.askInput{display:block;width:100%;font-size:1.15em;padding:12px;border-radius:12px;border:1px solid #c7c7f0;margin:8px 0 4px}

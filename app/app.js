@@ -1,9 +1,18 @@
 // DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © Net Zero Strategic, LLC
-const APP_VER='1.2.16';
+const APP_VER='1.2.18';
+// v1.2.17 (COSD-14): v1.0 is English-only. Set ENABLE_MULTI_LANG=true to bring back all 16 languages in v1.1.
+// All language packs, translations, TTS/voice maps stay in the i18n*.js files untouched.
+const ENABLE_MULTI_LANG=false;
 const $=id=>document.getElementById(id),clone=o=>JSON.parse(JSON.stringify(o)),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const reEsc=s=>s.replace(/[.*+?^$()|[\]\\{}]/g,'\\$&');
+function capFirst(s){s=String(s||'');return s?s.charAt(0).toUpperCase()+s.slice(1):s}
+function isDefaultPersonName(n){const v=String(n||'').trim();if(!v)return true;if(/^person\s+\d+$/i.test(v))return true;const tpl=String(t('personDef',{n:'__N__'})||'');if(tpl&&tpl.includes('__N__')){const re=new RegExp('^'+reEsc(tpl).replace('__N__','\\d+')+'$','i');if(re.test(v))return true}return false}
+function spokenKidName(id){const v=String(kidName(id)||'').trim();return isDefaultPersonName(v)?'':v}
+function validatePersonName(raw){const v=String(raw||'').trim();if(!v)return{ok:true,value:''};if(!/^[\p{L}\p{M}\s'\u2019-]+$/u.test(v)||!/\p{L}/u.test(v))return{ok:false,error:'Please use only letters, spaces, hyphens, or apostrophes.'};return{ok:true,value:v.replace(/\s+/g,' ')}}
 const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const nav2=(navigator.language||'en').slice(0,2);
-let L=LS.get('lang',null)||(I18N[nav2]?nav2:'en');const S=()=>I18N[L],SL=l=>I18N[l]||I18N.en;
+const langOK=l=>!!l&&!!I18N[l]&&(ENABLE_MULTI_LANG||l==='en'); // unknown codes or hidden languages fall back to English
+let L=LS.get('lang',null)||(I18N[nav2]?nav2:'en');if(!langOK(L))L='en';const S=()=>I18N[L]||I18N.en,SL=l=>langOK(l)?I18N[l]:I18N.en;
 const EMOJIS=['☀️','🌙','📚','🪥','🚿','🧸','🎒','⭐','🌈','🦖','⚽','🎨'],COLORS=['#f97316','#1e3a8a','#16a34a','#db2777','#7c3aed','#0891b2','#ca8a04','#dc2626'];
 const IOS_UA=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 const PLATFORM=NATIVE?Capacitor.getPlatform():null; // 'ios' | 'android' | null (web)
@@ -40,7 +49,7 @@ function migrateChildMode(){
   // Packed start URL left on an old home-screen pin (?r=&d=) — treat as share origin
   if(!hit){try{const u=new URL(location.href);if(u.searchParams.get('d')){LS.set('seenShare',true);hit=true}}catch(e){}}
   if(hit)LS.set('childMode',true)}
-function kidHi(){const nm=kidName(activeKid())||'',p=dayPart(),EN=I18N.en,RS=S();
+function kidHi(){const nm=spokenKidName(activeKid())||'',p=dayPart(),EN=I18N.en,RS=S();
   const k={M:'todM',A:'todA',E:'todE'}[p];
   const tod=RS[k]||RS.todHi||EN[k]||EN.todHi||'Hi';
   return nm?(tod+', '+nm+'!'):(tod+'!')}
@@ -49,9 +58,18 @@ function childHome(){migrateChildMode();applyLang();scrubSendButtons();paintVer(
   const box=$('childList');box.innerHTML='';
   const list=sharedList();
   if(!list.length){box.innerHTML='<p class="muted">…</p>'}
-  list.forEach(r=>{const b=document.createElement('button');b.className='big childStart';
+  list.forEach(r=>{const row=document.createElement('div');row.className='childRow';
+    const b=document.createElement('button');b.className='big childStart';
     b.style.background=r.color||'#4f46e5';b.textContent=(r.emoji||'⭐')+' '+(r.name||'');
-    b.onclick=()=>start(r.id,'childHome');box.appendChild(b)});
+    b.onclick=()=>start(r.id,'childHome');row.appendChild(b);
+    if(!isStandalone()){const hs=document.createElement('button');hs.type='button';hs.className='childHsBtn';
+      hs.textContent='📲';hs.title=t('pin')||'Add to home screen';hs.setAttribute('aria-label','Add '+(r.name||'routine')+' to home screen');
+      hs.onclick=()=>triggerAddToHomeScreen(r);row.appendChild(hs)}
+    box.appendChild(row)});
+  if(list.length&&!isStandalone()){const wrap=document.createElement('div');wrap.className='childHsAllWrap';
+    const allB=document.createElement('button');allB.type='button';allB.id='addAllHsBtn';allB.className='childHsAllBtn';
+    allB.textContent='📲 Add all routines to home screen';
+    allB.onclick=()=>triggerAddToHomeScreen(null,{all:true});wrap.appendChild(allB);box.appendChild(wrap)}
   if($('trialTag'))$('trialTag').textContent='';
   show('childHome')}
 function askParentGate(){const a=2+Math.floor(Math.random()*8),b=2+Math.floor(Math.random()*8);
@@ -76,6 +94,7 @@ function wireParentEscape(){const logo=$('appLogo')||document.querySelector('hea
 function t(k,v){let s=S()[k];if(s==null)s=I18N.en[k];if(v)for(const x in v)s=s.split('{'+x+'}').join(v[x]);return s}
 function applyLang(){const s=S();document.documentElement.lang=L;document.documentElement.dir=s.rtl?'rtl':'ltr';Speech.lang=s.tts;
  document.querySelectorAll('[data-t]').forEach(e=>{const v=s[e.dataset.t]??I18N.en[e.dataset.t];if(v!=null)e.textContent=v});
+ if(!ENABLE_MULTI_LANG)document.querySelectorAll('[data-t="subBody"]').forEach(e=>{e.textContent=e.textContent.replace(', all languages and', ' and')}); // v1.2.17: English-only v1.0
  const d=Math.ceil(SUB.trialLeft());$('trialTag').textContent=(SUB.native()||SUB.hasPro())?'':(d>0?t('trialLeft',{d}):'');if($('paywall')&&!$('paywall').hidden)SUB.paintPrices();if($('city'))$('city').placeholder=t('cityPh')||'';if($('ob')&&!$('ob').hidden)paintObNext()}
 function show(id){['ob','home','childHome','launch','run','edit','paywall','about','bring'].forEach(s=>$(s).hidden=s!==id);if(id==='childHome'||isChildMode())scrubSendButtons();window.scrollTo(0,0)}
 {const _show=show;show=function(id){_show(id);if(id==='paywall'){SUB.paintPrices();SUB.loadPrices()}}}
@@ -90,41 +109,74 @@ document.querySelectorAll('.toHome').forEach(a=>a.onclick=e=>{e.preventDefault()
 $('toAbout').onclick=e=>{e.preventDefault();show('about')};
 // ---------- home ----------
 function home(){if(isChildMode())return childHome();markParentDevice();syncHomeUrl();applyLang();
- $('lang').innerHTML=Object.entries(I18N).map(([k,v])=>`<option value="${k}">${v.name}</option>`).join('');$('lang').value=L;
- if(Object.keys(allR()).length)ensureKidNamed(activeKid());
- $('mode').value=setting('mode','touch');$('kid').value=kidName(activeKid());$('praiseSel').value=setting('praise','every');$('checkSel').value=String(setting('checkin',120));$('tempSel').value=setting('tempUnit','auto');renderKids();$('useWeather').checked=setting('weather',true);renderCity();
+ if(ENABLE_MULTI_LANG){$('lang').innerHTML=Object.entries(I18N).map(([k,v])=>`<option value="${k}">${v.name}</option>`).join('');$('lang').value=L;$('lang').disabled=false;const nt=$('langSoon');if(nt)nt.remove()}
+ else{$('lang').innerHTML='<option value="en">English</option>';$('lang').value='en';$('lang').disabled=true;if(!$('langSoon')){const nt=document.createElement('span');nt.id='langSoon';nt.className='muted small';nt.textContent=' (more languages coming soon)';$('lang').after(nt)}}
+ const kAll=kids(),hasKids=kAll.length>0;
+ if(hasKids&&Object.keys(allR()).length)ensureKidNamed(activeKid());
+ $('mode').value=setting('mode','touch');
+ const curKidNm=hasKids?kidName(activeKid()):'';
+ $('kid').disabled=!hasKids;
+ $('kid').value=(!hasKids||isDefaultPersonName(curKidNm))?'':curKidNm;
+ $('kid').placeholder=hasKids?(curKidNm||t('personDef',{n:1})||'Person 1'):'Add a person first';
+ $('kid').classList.remove('inputErr');if($('kidErr')){$('kidErr').hidden=true;$('kidErr').textContent=''}
+ $('praiseSel').value=setting('praise','every');$('checkSel').value=String(setting('checkin',120));$('tempSel').value=setting('tempUnit','auto');renderKids();$('useWeather').checked=setting('weather',true);renderCity();
  const R=allR();$('rlist').innerHTML='';
- Object.values(R).filter(r=>!r.kid||r.kid===activeKid()).forEach(r=>{const d=document.createElement('div');d.className='rrow';
-  d.innerHTML=`<button class="rbtn" style="background:${r.color}">${r.emoji} ${esc(r.name)}</button><button class="s" title="edit">✏️</button><button class="s" title="home screen">📲</button>`;
-  const b=d.querySelectorAll('button');b[0].onclick=()=>canRun()?start(r.id,'home'):show('paywall');b[1].onclick=()=>openEditor(r.id);b[2].onclick=()=>{OB_R=r;wiz.page='hs';wiz.single=true;show('ob');renderOb()};
-  $('rlist').appendChild(d)});renderSub();show('home');
- if(Object.keys(R).length&&!isChildMode()){let box=$('shareBox');if(!box){box=document.createElement('div');box.id='shareBox';box.className='shareBox';$('rlist').after(box)}
+ if(!hasKids){
+  $('newR').hidden=true;
+  $('rlist').innerHTML=`<div class="emptyState" id="emptyProfiles"><p>No profiles created yet</p><button type="button" class="big" id="emptyAddKid">＋ ${esc(t('addKid'))}</button></div>`;
+  $('emptyAddKid').onclick=()=>openAddPersonModal();
+ }else{
+  $('newR').hidden=false;
+  Object.values(R).filter(r=>!r.kid||r.kid===activeKid()).forEach(r=>{const d=document.createElement('div');d.className='rrow';
+   d.innerHTML=`<button class="rbtn" style="background:${r.color}">${r.emoji} ${esc(r.name)}</button><button class="s" title="edit">✏️</button><button class="s" title="Add to home screen" aria-label="Add ${esc(r.name)} to home screen">📲</button>`;
+   const b=d.querySelectorAll('button');b[0].onclick=()=>canRun()?start(r.id,'home'):show('paywall');b[1].onclick=()=>openEditor(r.id);b[2].onclick=()=>triggerAddToHomeScreen(r);
+   $('rlist').appendChild(d)});
+ }
+ renderSub();show('home');
+ if(hasKids&&Object.keys(R).length&&!isChildMode()){let box=$('shareBox');if(!box){box=document.createElement('div');box.id='shareBox';box.className='shareBox';$('rlist').after(box)}
   box.innerHTML=`<button type="button" class="big" id="sendChildBtn">📤 ${esc(t('sendChild'))}</button>`+
    ((!NATIVE&&!isStandalone())?`<button type="button" id="copyCodeHome">📋 ${esc(t('copyCode'))}</button><p class="muted small">${esc(t('hsCheckUrl'))}</p>`:'');
   $('sendChildBtn').onclick=()=>sendToChild();const cc=$('copyCodeHome');if(cc)cc.onclick=copyRoutineCode}
  else{const box=$('shareBox');if(box)box.remove()}}
 
-$('lang').onchange=()=>{L=$('lang').value;LS.set('lang',L);home()};
-$('mode').onchange=()=>{LS.set('mode',$('mode').value);queueSyncUrl()};$('kid').onchange=()=>{setKidName($('kid').value.trim());renderKids();queueSyncUrl()};$('tempSel').onchange=()=>{LS.set('tempUnit',$('tempSel').value);queueSyncUrl()};$('praiseSel').onchange=()=>{LS.set('praise',$('praiseSel').value);queueSyncUrl()};$('checkSel').onchange=()=>{LS.set('checkin',+$('checkSel').value);queueSyncUrl()};$('useWeather').onchange=()=>{LS.set('weather',$('useWeather').checked);queueSyncUrl()};$('city').onchange=()=>setCity($('city').value);
+$('lang').onchange=()=>{const v=$('lang').value;if(!langOK(v))return home();L=v;LS.set('lang',L);home()};
+$('mode').onchange=()=>{LS.set('mode',$('mode').value);queueSyncUrl()};
+function handleHomeKidName(commit){const inp=$('kid'),err=$('kidErr');if(!inp||!kids().length)return;
+ const res=validatePersonName(inp.value);
+ if(!res.ok){inp.classList.add('inputErr');if(err){err.textContent=res.error;err.hidden=false}return}
+ inp.classList.remove('inputErr');if(err){err.textContent='';err.hidden=true}
+ if(commit){const id=activeKid();const others=kids().filter(x=>x.id!==id);const nm=res.value||nextPersonName(others);setKidName(nm);const ch=document.querySelector('#kidBar [data-kid="'+id+'"]');if(ch)ch.textContent='👤 '+nm;else renderKids();queueSyncUrl()}}
+$('kid').oninput=()=>handleHomeKidName(false);
+$('kid').onchange=()=>handleHomeKidName(true);
+$('tempSel').onchange=()=>{LS.set('tempUnit',$('tempSel').value);queueSyncUrl()};$('praiseSel').onchange=()=>{LS.set('praise',$('praiseSel').value);queueSyncUrl()};$('checkSel').onchange=()=>{LS.set('checkin',+$('checkSel').value);queueSyncUrl()};$('useWeather').onchange=()=>{LS.set('weather',$('useWeather').checked);queueSyncUrl()};$('city').onchange=()=>setCity($('city').value);
 $('newR').onclick=()=>{markParentDevice();canCreate()?startWizard(true):show('paywall')};
 function nextPersonName(k){const used=new Set((k||[]).map(x=>(x.name||'').trim().toLowerCase()));let n=1;while(used.has(String(t('personDef',{n})||'Person '+n).toLowerCase()))n++;return t('personDef',{n})||('Person '+n)}
-function ensureKidNamed(id){const k=kids();const x=k.find(y=>y.id===id)||k[0];if(x&&!(x.name||'').trim()){x.name=nextPersonName(k);LS.set('kids',k)}return x}
+function ensureKidNamed(id){const k=kids();if(!k.length){const x={id:'k1',name:nextPersonName([])};LS.set('kids',[x]);LS.set('kidActive','k1');return x}const x=k.find(y=>y.id===id)||k[0];if(x&&!(x.name||'').trim()){x.name=nextPersonName(k);LS.set('kids',k)}return x}
+function openAddPersonModal(){return new Promise(res=>{let m=$('addKidBox');if(m)m.remove();m=document.createElement('div');m.id='addKidBox';m.className='askBox';
+ m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');
+ const defN=nextPersonName(kids());
+ m.innerHTML=`<div class="askIn"><p class="askQ">${esc(t('addKid'))}</p><label style="margin:6px 0">${esc(t('childQ'))}<input id="addKidIn" class="askInput" autocomplete="off" placeholder="${esc(defN)}"><span id="addKidErr" class="fieldErr" hidden></span></label><button type="button" class="big askYes" id="addKidSave">${esc(t('save')||'Save')}</button><button type="button" class="big askNo" id="addKidCancel">${esc(t('cancel')||'Cancel')}</button></div>`;
+ document.body.appendChild(m);
+ const inp=$('addKidIn'),err=$('addKidErr');
+ const close=v=>{m.remove();res(v)};
+ const check=()=>{const r=validatePersonName(inp.value);if(!r.ok){inp.classList.add('inputErr');err.textContent=r.error;err.hidden=false;return null}inp.classList.remove('inputErr');err.textContent='';err.hidden=true;return r};
+ inp.oninput=check;
+ const save=()=>{const r=check();if(!r)return inp.focus();const k2=kids();k2.forEach(x=>{if(!(x.name||'').trim())x.name=nextPersonName(k2)});const n=r.value||nextPersonName(k2);const id='k'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);k2.push({id,name:n});LS.set('kids',k2);LS.set('kidActive',id);close(true);home()};
+ $('addKidSave').onclick=save;$('addKidCancel').onclick=()=>close(false);
+ inp.onkeydown=e=>{if(e.key==='Enter')save();else if(e.key==='Escape')close(false)};
+ m.onclick=e=>{if(e.target===m)close(false)};
+ try{inp.focus()}catch(e){}})}
 function renderKids(){const k=kids(),a=activeKid(),bar=$('kidBar'),hasR=Object.keys(allR()).length>0;
  if(hasR)k.forEach(x=>{if(!(x.name||'').trim())x.name=nextPersonName(k)});
- bar.innerHTML=(k.length>1||k[0].name||hasR?k.map(x=>`<button class="chip${x.id===a?' on':''}" data-kid="${x.id}">👤 ${esc(x.name||nextPersonName(k))}</button>`).join(''):'')+`<button class="chip" id="addKid">＋ ${esc(t('addKid'))}</button>`;
+ bar.innerHTML=(k.length>0&&(k.length>1||k[0].name||hasR)?k.map(x=>`<button class="chip${x.id===a?' on':''}" data-kid="${x.id}">👤 ${esc(x.name||nextPersonName(k))}</button>`).join(''):'')+`<button class="chip" id="addKid">＋ ${esc(t('addKid'))}</button>`;
  bar.querySelectorAll('[data-kid]').forEach(b=>b.onclick=()=>{LS.set('kidActive',b.dataset.kid);home()});
- // v1.2.15: delete a person (only when there is more than one), after a clear question
- if(k.length>1){const d=document.createElement('button');d.className='chip delKid';d.id='delKid';d.textContent='🗑 '+t('delKid');bar.appendChild(d);
-  d.onclick=async()=>{const id=activeKid(),nm=kidName(id)||'…';
+ // v1.2.18: allow deleting even the last remaining profile, with confirmation and clean empty state
+ if(k.length>=1){const d=document.createElement('button');d.className='chip delKid';d.id='delKid';d.textContent='🗑 '+t('delKid');bar.appendChild(d);
+  d.onclick=async()=>{const id=activeKid(),nm=kidName(id)||nextPersonName(k);
    if(!(await askYesNo(t('delKidQ',{n:nm}),t('del'),t('noB'),true)))return;
-   const k2=kids().filter(x=>x.id!==id);if(!k2.length)return;LS.set('kids',k2);LS.set('kidActive',k2[0].id);
-   const R=allR();Object.keys(R).forEach(rid=>{if(R[rid]&&R[rid].kid===id)delete R[rid]});saveR(R);home()}}
- // v1.2.16: adding a person ALWAYS creates a distinct new profile (never overwrites an existing unnamed profile)
- $('addKid').onclick=()=>{const raw=prompt(t('childQ'));if(raw===null)return;const k2=kids();
-  k2.forEach(x=>{if(!(x.name||'').trim())x.name=nextPersonName(k2)});
-  const n=raw.trim()||nextPersonName(k2);
-  const id='k'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
-  k2.push({id,name:n});LS.set('kids',k2);LS.set('kidActive',id);home()}}
+   const k2=kids().filter(x=>x.id!==id);LS.set('kids',k2);LS.set('kidActive',k2.length?k2[0].id:'');
+   const R=allR();Object.keys(R).forEach(rid=>{if(R[rid]&&(R[rid].kid===id||(!k2.length&&!R[rid].kid)))delete R[rid]});saveR(R);home()}}
+ $('addKid').onclick=()=>openAddPersonModal()}
 // ---------- subscription status (home page only; never touches a running routine) ----------
 const fmtD=ms=>new Intl.DateTimeFormat(L,{dateStyle:'medium'}).format(new Date(ms));
 function renderSub(){const st=SUB.status,w=SUB.warning(),bn=$('subBanner');
@@ -142,7 +194,7 @@ SUB.onChange(()=>{applyLang();if(!$('home').hidden)renderSub()});
 // ---------- routine builder (fast, tap-first) ----------
 // First run: device → language → pick a routine → tap steps → name & look → child's name → voice/touch → all set.
 // Later routines: pick → steps → look → all set. "⚡ School morning" makes the ready-made routine and starts it in one tap.
-const FIRST=['device','lang','pick','steps','look','prefs','hs'],LATER=['pick','steps','look','hs'];
+const FIRST=(ENABLE_MULTI_LANG?['device','lang','pick','steps','look','prefs','hs']:['device','pick','steps','look','prefs','hs']),LATER=['pick','steps','look','hs'];
 function isCreatePage(p){return !!(wiz.pages&&wiz.pages[wiz.pages.indexOf(p)+1]==='hs')}
 function paintObNext(){const b=$('obNext'),p=wiz&&wiz.page;if(!b||!p)return;b.hidden=p==='pick';
  b.textContent=p==='hs'?t('allSet')+' 🎉':isCreatePage(p)?t('makeR')+' ✨':t('next')}
@@ -158,7 +210,7 @@ function makeRoutine(type,items){const s=S();return {id:'r'+Date.now().toString(
  steps:items.filter(x=>x.on&&(x.weather?setting('weather',true):true)).map(x=>{const y=clone(x);delete y.on;return y})}}
 function quickStart(){const r=makeRoutine('morning',template('morning'));const R=allR();R[r.id]=r;saveR(R);if(!SUB.hasAccess()&&Object.keys(R).length>1)return show('paywall');start(r.id)}
 function micBtn(input){if(!(NATIVE||window.SpeechRecognition||window.webkitSpeechRecognition))return '';return `<button class="mic" data-for="${input}">🎤</button>`}
-function wireMics(){document.querySelectorAll('#obBody .mic').forEach(b=>b.onclick=async()=>{b.disabled=true;const v=await Speech.dictate(S().tts);b.disabled=false;if(v){const i=$(b.dataset.for);i.value=v;i.dispatchEvent(new Event('input'));if(b.dataset.for==='ownIn')$('ownAdd').click()}})}
+function wireMics(){document.querySelectorAll('#obBody .mic').forEach(b=>b.onclick=async()=>{b.disabled=true;const v=await Speech.dictate(S().tts);b.disabled=false;if(v){const i=$(b.dataset.for);i.value=b.dataset.for==='rnIn'?capFirst(v.trim()):v;i.dispatchEvent(new Event('input'));if(b.dataset.for==='ownIn')$('ownAdd').click()}})}
 const dayNames=()=>[...Array(7)].map((_,d)=>new Intl.DateTimeFormat(L,{weekday:'short'}).format(new Date(2024,0,7+d)));
 const tag=x=>[x.wait?Math.round(x.wait/60)+' '+t('minutes')+(x.nag?' 🔔':''):'',x.days?x.days.map(d=>dayNames()[d]).join(' '):''].filter(Boolean).join(' · ');
 function renderOb(){const B=$('obBody'),p=wiz.page,s=S();applyLang();
@@ -170,7 +222,7 @@ function renderOb(){const B=$('obBody'),p=wiz.page,s=S();applyLang();
  else if(p==='lang')B.innerHTML=`<div class="q">${esc(t('obLang'))}</div>`+Object.entries(I18N).map(([k,v])=>`<button class="choice${k===L?' on':''}" data-v="${k}" data-k="lang">${v.name}</button>`).join('');
  else if(p==='pick'){B.innerHTML=`<div class="q">${esc(t('pickQ'))}</div><div class="cards">`+
    [['morning','☀️',t('schoolM')],['bedtime','🌙',s.bName],['homework','🎒',t('afterSchool')],['custom','✨',t('makeOwn')]].map(([v,e,l])=>`<button class="card" data-pick="${v}"><span class="e">${e}</span>${esc(l)}</button>`).join('')+'</div>';
-  B.querySelectorAll('[data-pick]').forEach(c=>c.onclick=()=>{const v=c.dataset.pick;if(wiz.type!==v){wiz.type=v;wiz.items=template(v)}wiz.page='steps';renderOb()})}
+  B.querySelectorAll('[data-pick]').forEach(c=>c.onclick=()=>{const v=c.dataset.pick;if(wiz.type!==v){wiz.type=v;wiz.items=template(v);wiz.draft=null;wiz.draftType=null;wiz.customName=false;wiz.customEmoji=false;wiz.customColor=false}wiz.page='steps';renderOb()})}
  else if(p==='steps'){const on=wiz.items.filter(x=>x.on).length;
   B.innerHTML=`<div class="q">${esc(t('stepsQ'))}</div><p class="muted small">${esc(t('dragHint'))} · ✓ ${on}</p><ul class="slist" id="slist">`+
    wiz.items.map((x,n)=>`<li class="srow ${x.on?'on':'off'}" data-n="${n}"><span class="h" aria-label="drag">☰</span><span class="e">${x.emoji}</span><button class="tx" data-tg="${n}">${esc(x.weather?t('weatherStep'):x.text)}<br><span class="tag">${esc(tag(x))}</span></button><button class="mv" data-ex="${n}" aria-label="more">⏱</button><span style="display:flex;flex-direction:column"><button class="mv" data-u="${n}" aria-label="up">↑</button><button class="mv" data-d="${n}" aria-label="down">↓</button></span><button class="ck" data-tg="${n}">${x.on?'✓':'+'}</button></li>`).join('')+
@@ -182,19 +234,20 @@ function renderOb(){const B=$('obBody'),p=wiz.page,s=S();applyLang();
   const add=()=>{const v=$('ownIn').value.trim();if(v){wiz.items.push({text:v,emoji:'⭐',on:true});renderOb();$('ownIn').focus()}};$('ownAdd').onclick=add;$('ownIn').onkeydown=e=>{if(e.key==='Enter')add()};
   wireDrag($('slist'));wireMics()}
  else if(p==='look'){const r=wiz.draft;B.innerHTML=`<div class="q">${esc(t('lookQ'))}</div><div class="bigicon" style="background:${r.color}">${r.emoji}</div>
-  <div class="inrow"><input id="rnIn" value="${esc(r.name)}" aria-label="${esc(t('rName'))}">${micBtn('rnIn')}</div>
+  <div class="inrow"><input id="rnIn" autocapitalize="sentences" value="${esc(r.name)}" aria-label="${esc(t('rName'))}">${micBtn('rnIn')}</div>
   <div class="chips">${EMOJIS.map(e=>`<button class="chip emo${r.emoji===e?' on':''}" data-e="${e}">${e}</button>`).join('')}</div>
   <div class="chips">${COLORS.map(c=>`<button class="sw${r.color===c?' on':''}" data-c2="${c}" style="background:${c}"></button>`).join('')}</div>
   <label>⏰ ${esc(t('doneBy'))}<input type="time" id="dbIn" value="${r.doneBy||''}"></label>`;
-  $('rnIn').oninput=e=>r.name=e.target.value;$('dbIn').onchange=e=>r.doneBy=e.target.value;
-  B.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{r.emoji=b.dataset.e;renderOb()});B.querySelectorAll('[data-c2]').forEach(b=>b.onclick=()=>{r.color=b.dataset.c2;renderOb()});wireMics()}
- else if(p==='prefs'){const m=setting('mode','touch');
-  B.innerHTML=`<div class="q">${esc(t('childQ'))}</div><div class="inrow"><input id="kidIn" value="${esc(kidName(activeKid()))}" placeholder="${esc(t('personDef',{n:1})||'Person 1')}">${micBtn('kidIn')}</div>
+  $('rnIn').oninput=e=>{const el=e.target;const pos=el.selectionStart;const cap=capFirst(el.value);if(cap!==el.value){el.value=cap;try{el.setSelectionRange(pos,pos)}catch(_){}}r.name=el.value;wiz.customName=true};
+  $('dbIn').onchange=e=>r.doneBy=e.target.value;
+  B.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{r.emoji=b.dataset.e;wiz.customEmoji=true;renderOb()});B.querySelectorAll('[data-c2]').forEach(b=>b.onclick=()=>{r.color=b.dataset.c2;wiz.customColor=true;renderOb()});wireMics()}
+ else if(p==='prefs'){const m=setting('mode','touch'),kn=kidName(activeKid()),shownKn=isDefaultPersonName(kn)?'':kn;
+  B.innerHTML=`<div class="q">${esc(t('childQ'))}</div><div class="inrow"><input id="kidIn" value="${esc(shownKn)}" placeholder="${esc(t('personDef',{n:1})||'Person 1')}">${micBtn('kidIn')}</div><span id="kidInErr" class="fieldErr" hidden></span>
    <div class="q" style="margin-top:20px">${esc(t('modeQ'))}</div>${choice([['touch','👆 '+t('touch')],['voice','🎤 '+t('voice')]],m,'mode')}`+(m==='voice'?`<p class="muted">${esc(wiz.device==='ios'?t('speechIOS'):t('speechAndroid'))}</p>`:'');
-  $('kidIn').oninput=e=>setKidName(e.target.value.trim());wireMics()}
+  $('kidIn').oninput=e=>{const r=validatePersonName(e.target.value),err=$('kidInErr');if(!r.ok){e.target.classList.add('inputErr');err.textContent=r.error;err.hidden=false;return}e.target.classList.remove('inputErr');err.textContent='';err.hidden=true;setKidName(r.value)};wireMics()}
  else if(p==='hs')renderHS(B,OB_R);
  B.querySelectorAll('.choice').forEach(b=>b.onclick=()=>{const k=b.dataset.k,v=b.dataset.v;
-  if(k==='device'){wiz.device=v;LS.set('device',v)}else if(k==='lang'){L=v;LS.set('lang',v);wiz.type=null}else if(k==='mode')LS.set('mode',v);renderOb()})}
+  if(k==='device'){wiz.device=v;LS.set('device',v)}else if(k==='lang'){if(langOK(v)){L=v;LS.set('lang',v);wiz.type=null}}else if(k==='mode')LS.set('mode',v);renderOb()})}
 function openSheet(x){const dn=dayNames(),el=$('sheetIn');const draw=()=>{const mins=x.wait?x.wait/60:0;
  el.innerHTML=`<div class="q">${x.emoji} ${esc(x.weather?t('weatherStep'):x.text)}</div><b>⏱ ${esc(t('giveTime'))}</b><div class="chips">`+[0,1,2,5,10].map(m=>`<button class="chip${mins===m?' on':''}" data-m="${m}">${m?m+' '+esc(t('minutes')):esc(t('noTimer'))}</button>`).join('')+
   `</div>`+(mins?`<b>🔔 ${esc(t('nagWhen'))}</b><div class="chips"><button class="chip${x.nag?'':' on'}" data-ng="0">➡️ ${esc(t('nagMove'))}</button><button class="chip${x.nag?' on':''}" data-ng="1">🔔 ${esc(t('nagStep'))}</button></div>`:'')+`<b>📅 ${esc(t('someDays'))}</b><div class="chips">`+dn.map((d,j)=>`<button class="chip${!x.days||x.days.includes(j)?' on':''}" data-dd="${j}">${d}</button>`).join('')+`</div><button class="big" id="sheetOk">${esc(t('okB'))}</button>`;
@@ -212,14 +265,15 @@ function wireDrag(list){list.querySelectorAll('.h').forEach(h=>h.onpointerdown=e
 $('obBack').onclick=()=>{const i=wiz.pages.indexOf(wiz.page);if(i>0){wiz.page=wiz.pages[i-1];renderOb()}};
 $('obNext').onclick=()=>{const p=wiz.page;
  if(p==='hs'){wiz={};return home()}
- if(p==='steps'){if(!wiz.items.some(x=>x.on))return;const keep=wiz.draft;wiz.draft=makeRoutine(wiz.type,wiz.items);if(keep){wiz.draft.id=keep.id;wiz.draft.name=keep.name;wiz.draft.emoji=keep.emoji;wiz.draft.color=keep.color;wiz.draft.doneBy=keep.doneBy}}
- if(p==='look'&&wiz.draft){wiz.draft.name=(wiz.draft.name||'').trim()||t('makeOwn')}
- if(isCreatePage(p)&&wiz.draft){ensureKidNamed(activeKid());wiz.draft.kid=activeKid();const R=allR();wiz.draft.name=(wiz.draft.name||'').trim()||t('makeOwn');R[wiz.draft.id]=wiz.draft;saveR(R);OB_R=wiz.draft;syncHomeUrl(wiz.draft)}
+ if(p==='steps'){if(!wiz.items.some(x=>x.on))return;const keep=(wiz.draft&&wiz.draftType===wiz.type)?wiz.draft:null;wiz.draft=makeRoutine(wiz.type,wiz.items);wiz.draftType=wiz.type;if(keep){wiz.draft.id=keep.id;if(wiz.customName)wiz.draft.name=keep.name;if(wiz.customEmoji)wiz.draft.emoji=keep.emoji;if(wiz.customColor)wiz.draft.color=keep.color;wiz.draft.doneBy=keep.doneBy}}
+ if(p==='look'&&wiz.draft){wiz.draft.name=capFirst((wiz.draft.name||'').trim())||t('makeOwn')}
+ if(p==='prefs'&&$('kidIn')){const vr=validatePersonName($('kidIn').value),err=$('kidInErr');if(!vr.ok){$('kidIn').classList.add('inputErr');if(err){err.textContent=vr.error;err.hidden=false}$('kidIn').focus();return}setKidName(vr.value)}
+ if(isCreatePage(p)&&wiz.draft){ensureKidNamed(activeKid());wiz.draft.kid=activeKid();const R=allR();wiz.draft.name=capFirst((wiz.draft.name||'').trim())||t('makeOwn');R[wiz.draft.id]=wiz.draft;saveR(R);OB_R=wiz.draft;syncHomeUrl(wiz.draft)}
  wiz.page=wiz.pages[wiz.pages.indexOf(p)+1];renderOb()};
 // ---------- children ----------
-function kids(){let k=LS.get('kids',null);if(!k){k=[{id:'k1',name:setting('kid','')}];LS.set('kids',k);LS.set('kidActive','k1')}return k}
-const activeKid=()=>{const k=kids(),a=setting('kidActive',k[0].id);return k.some(x=>x.id===a)?a:k[0].id};
-const kidName=id=>(kids().find(x=>x.id===id)||{}).name||'';
+function kids(){let k=LS.get('kids',null);if(k===null){k=[{id:'k1',name:setting('kid','')}];LS.set('kids',k);LS.set('kidActive','k1')}return Array.isArray(k)?k:[]}
+const activeKid=()=>{const k=kids();if(!k.length)return null;const a=setting('kidActive',k[0].id);return k.some(x=>x.id===a)?a:k[0].id};
+const kidName=id=>id?((kids().find(x=>x.id===id)||{}).name||''):'';
 function setKidName(n){const k=kids(),a=activeKid();k.forEach(x=>{if(x.id===a)x.name=n});LS.set('kids',k);queueSyncUrl()}
 // ---------- home-screen entry per routine ----------
 // Pack setup into the QUERY STRING (?share=1&r=&d=) — iMessage and many apps strip #hash.
@@ -321,7 +375,7 @@ function setHeadFor(r){document.title=r?r.name:'DigiMaa';if($('appTitle'))$('app
  const d=encodePack(packSetup(r));
  man.href=`manifest.webmanifest?${(isChildMode()||LS.get('seenShare',false))?'ch=1&':''}r=${encodeURIComponent(r.id)}&n=${encodeURIComponent(r.name)}&e=${encodeURIComponent(r.emoji||'⭐')}&c=${encodeURIComponent(r.color||'#4f46e5')}&d=${d}`}
 function importSetup(data,id,asChild){if(!data||!data.r)return false;data=unpackSetup(data);const rid=id||data.r.id;if(!rid)return false;
-  if(data.lang&&I18N[data.lang]){L=data.lang;LS.set('lang',L)}
+  if(data.lang&&langOK(data.lang)){L=data.lang;LS.set('lang',L)} // hidden/unknown language codes in shared links: stay in English
   if(data.mode)LS.set('mode',data.mode);if(data.tempUnit)LS.set('tempUnit',data.tempUnit);if(data.praise)LS.set('praise',data.praise);
   if(data.checkin!=null)LS.set('checkin',data.checkin);if(data.weather!=null)LS.set('weather',!!data.weather);
   if(data.device)LS.set('device',data.device);if(data.country)LS.set('country',data.country);if(data.city){const c=cityUnpack(data.city);if(c)LS.set('city',c)} // old share links may still carry nagStyle; ignore it
@@ -351,6 +405,48 @@ function showBringOver(){applyLang();show('bring');$('bringIn').value='';$('brin
   if(!data||!data.r){alert(t('bringHelp'));return}
   importSetup(data,data.r.id);home();if(canRun())start(data.r.id)}}
 function showHSAfterSave(r){if(!r)return home();if(NATIVE||isStandalone())return home();OB_R=r;wiz={page:'hs',single:true};show('ob');renderOb()}
+function openHomeScreenModal(r,opts){opts=opts||{};const isAll=!!opts.all;
+ let m=$('hsModal');if(m)m.remove();m=document.createElement('div');m.id='hsModal';m.className='askBox';
+ m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');
+ const title=isAll?'Add all routines to home screen':t('homeTitle',{r:(r&&r.name)||'DigiMaa'});
+ const iconHtml=isAll?'<div class="bigicon" style="background:#4f46e5">⭐</div>':`<div class="bigicon" style="background:${(r&&r.color)||'#4f46e5'}">${(r&&r.emoji)||'⭐'}</div>`;
+ let body='';
+ if(PLATFORM==='android'&&!isAll&&r&&NP('RoutineShortcuts')){
+  body=`<p>${esc(t('hsNativeA',{r:r.name}))}</p><button type="button" class="big" id="hsModalPin">📲 ${esc(t('pin'))}</button>`;
+ }else if(PLATFORM==='ios'&&!isAll&&r){
+  body=`<p>${esc(t('hsNativeI',{r:r.name}))}</p><code id="hsModalLnk">digimaa://run?r=${r.id}</code><button type="button" id="hsModalCp">${esc(t('copyLink'))}</button>`;
+ }else if(isStandalone()){
+  body=`<p class="muted">${esc(t('hsAlready'))}</p>`;
+ }else if(IOS_UA){
+  const lead=isAll?'Add all your DigiMaa routines to your Home Screen:':t('hsIOSTitle',{r:(r&&r.name)||'DigiMaa'});
+  body=`<div class="hsGuide"><p class="hsLead">${esc(lead)}</p><ol class="hsSteps"><li><div class="hsIcon share" aria-hidden="true"><svg viewBox="0 0 24 24" width="36" height="36"><path fill="#4f46e5" d="M12 3l4 4h-3v8h-2V7H8l4-4zm-7 14h14v2H5v-2z"/></svg></div><div>${esc(t('hsIOS1'))}</div></li><li><div class="hsIcon">＋⬜</div><div>${esc(t('hsIOS2'))}</div></li><li><div class="hsIcon">✓</div><div>${esc(t('hsIOS3'))}</div></li></ol></div>`;
+ }else if(deferredPrompt){
+  body=`<p>${esc(title)}</p><button type="button" class="big" id="hsModalInstall">📲 ${esc(t('hsAdd'))}</button>`;
+ }else{
+  body=`<p>${esc(isAll?'In your browser menu (⋮), tap “Add to Home screen” (or “Install app”) to access all your routines in one tap.':t('hsAndroidGuide',{r:(r&&r.name)||'DigiMaa'}))}</p>`;
+ }
+ m.innerHTML=`<div class="askIn hsModalIn"><div class="hsModalHead"><h3>${esc(title)}</h3><button type="button" class="hsCloseBtn" id="hsModalX" aria-label="Close">✕</button></div>${iconHtml}${body}<button type="button" class="big askNo" id="hsModalClose">Close</button></div>`;
+ document.body.appendChild(m);
+ const close=()=>m.remove();
+ $('hsModalX').onclick=close;$('hsModalClose').onclick=close;
+ m.onclick=e=>{if(e.target===m)close()};
+ if($('hsModalPin'))$('hsModalPin').onclick=()=>{NP('RoutineShortcuts').pin({id:r.id,label:r.name,emoji:r.emoji,color:r.color}).then(()=>{close();toast('Added to home screen!')}).catch(e=>alert(e.message||e))};
+ if($('hsModalCp'))$('hsModalCp').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText($('hsModalLnk').textContent);$('hsModalCp').textContent=t('copied')};
+ if($('hsModalInstall'))$('hsModalInstall').onclick=async()=>{if(!deferredPrompt)return;deferredPrompt.prompt();try{await deferredPrompt.userChoice}catch(e){}deferredPrompt=null;close()}}
+async function triggerAddToHomeScreen(r,opts){opts=opts||{};const isAll=!!opts.all;
+ if(!isAll&&r){
+  setHeadFor(r);
+  if(!NATIVE){const pinChild=isChildMode();if(!(pinChild&&pinUrlKeep(r)))history.replaceState(null,'',pinChild?childPinUrl(r):launchUrl(r))}
+  if(PLATFORM==='android'&&NP('RoutineShortcuts')){
+   try{await NP('RoutineShortcuts').pin({id:r.id,label:r.name,emoji:r.emoji,color:r.color});return}
+   catch(e){openHomeScreenModal(r,{all:false});return}}
+ }else if(isAll){
+  document.title='DigiMaa';const at=$('appTitle');if(at)at.content='DigiMaa';
+  const first=sharedList()[0];if(!NATIVE&&first)history.replaceState(null,'',childPinUrl(first));
+ }
+ if(!NATIVE&&deferredPrompt){
+  try{deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;return}catch(e){deferredPrompt=null}}
+ openHomeScreenModal(r,{all:isAll})}
 function renderHS(B,r){const dev=setting('device',wiz.device||(IOS_UA?'ios':'android'));setHeadFor(r);
  // Keep child=1(+pack) in the URL so iOS Add-to-Home-Screen pins child mode into standalone storage
  const pinChild=!!(isChildMode()||wiz.child||wiz.share||/[?&](child|share)=1/.test(location.search));
@@ -408,11 +504,13 @@ async function routeLaunch(url){const{id,data,share,child}=await extractPack(url
  const r=allR()[rid];if(!r)return false;
  if(imported||share)try{sessionStorage.setItem('dmShareImport',rid)}catch(e){}
  if(!canRun()){show('paywall');return true}
- // Shared / packed open in browser → Add to Home Screen guide (child-safe: no Send / editor)
- if(!NATIVE&&!isStandalone()&&(share||imported||!!data||child)){OB_R=r;wiz={page:'hs',single:true,child:true,share:!!(share||child)};show('ob');renderOb();return true}
- // Standalone / native: child mode → kid home; parent pin → start
- if(NATIVE||isStandalone()){if(isChildMode()){childHome();return true}start(rid);return true}
- if(isChildMode()){childHome();return true}
+ // v1.2.18: Shared links ALWAYS open directly on the simpler routines page (Simple mode) — never the intermediate setup page
+ if(share||child||imported||!!data||isChildMode()){
+  enableChildMode();
+  if(!NATIVE&&!pinUrlKeep(r))history.replaceState(null,'',childPinUrl(r));
+  childHome();return true}
+ // Standalone / native parent pin → start directly
+ if(NATIVE||isStandalone()){start(rid);return true}
  setHeadFor(r);$('lIcon').style.background=r.color;$('lIcon').textContent=r.emoji;$('lName').textContent=r.name;$('lStart').onclick=()=>start(rid);show('launch');return true}
 // ---------- weather (optional, city typed by a parent; no GPS / location permission anywhere, v1.2.14) ----------
 // The parent types a city once. Open-Meteo geocoding turns the NAME into the city's coordinates + country; the forecast then uses
@@ -447,10 +545,13 @@ function getWeather(){const c=setting('city',null);if(!setting('weather',true)||
   .then(r=>r.json()).then(d=>{const w=parseWx(d);if(w){WX=Object.assign(w,{at:Date.now(),key});TEMP_C=w.t}return WX}).catch(()=>null)}
 // ---------- runner ----------
 let R=null,RS=null,steps=[],i=0,active=false,paused=false,voice=false,tm=[],check,run=0;
-function weatherText(){const w=WX;if(!w||!RS)return '';const deg=c=>Math.round(useF()?c*9/5+32:c),parts=[];
+function weatherText(){if(!RS)return '';const w=WX;
+ if(!w)return RS.wNone||I18N.en.wNone||"Check the weather outside — grab a jacket if it's cool!";
+ const deg=c=>Math.round(useF()?c*9/5+32:c),parts=[];
  if(w.t<10)parts.push(RS.wCold.replace('{t}',deg(w.t)));else if(w.t<18.3)parts.push(RS.wMild.replace('{t}',deg(w.t)));else if(w.tmax>=28)parts.push(RS.wHot.replace('{t}',deg(w.tmax)));
- if(w.rain)parts.push(RS.wRain);return parts.join(' ')} // cold < 10 °C (50 °F), light jacket < 18.3 °C (65 °F), hot ≥ 28 °C (82 °F)
-const warm=()=>!weatherText(); // nothing to remind (no city, lookup failed, or pleasant and dry) → the weather step is skipped quietly
+ if(w.rain)parts.push(RS.wRain);
+ if(!parts.length)return (RS.wNice||"It's {t} degrees outside — pleasant weather, no jacket needed!").replace('{t}',deg(w.t));
+ return parts.join(' ')} // cold < 10 °C (50 °F), light jacket < 18.3 °C (65 °F), hot ≥ 28 °C (82 °F)
 const T=x=>typeof x==='string'?x:x.weather?weatherText():x.text;
 const later=(ms,f)=>{const r=run;tm.push(setTimeout(()=>{if(active&&!paused&&r===run)f()},ms))};
 const clr=()=>{tm.forEach(clearTimeout);tm=[];clearTimeout(check);if(typeof Chime!=='undefined')Chime.stop()};
@@ -474,7 +575,7 @@ function exitRunBack(){finished=false;finishUI(false);setPausedUI(false);active=
  if(isChildMode()||runFrom==='childHome'){childHome();return}
  home()}
 async function showGreeting(autoAdv){clr();greetingPhase=true;i=0;paused=false;finished=false;finishUI(false);setPausedUI(false);run++;$('status').textContent='';$('bar').style.width='0%';
- const nm=kidName(R.kid||activeKid());
+ const nm=spokenKidName(R.kid||activeKid());
  const greet=routineGreeting(R,nm)||(RS.greetHi||I18N.en.greetHi||'Hi!').replace(/\{n\}/g,nm?', '+nm:'');
  $('step').textContent=greet;
  const my=run,go=()=>{if(active&&!paused&&run===my&&i===0&&greetingPhase){greetingPhase=false;step(RS.first)}};
@@ -586,7 +687,7 @@ const Chime={a:null,urls:{},last:'',
   this.play(k,.35+Math.random()*.65);return k}};
 const nagLang=()=>String((RS&&RS.tts)||'en').slice(0,2).toLowerCase();
 const NS=k=>(RS&&RS[k]!=null)?RS[k]:(typeof I18N!=='undefined'&&I18N.en[k]!=null?I18N.en[k]:null);
-function nagWho(){try{return String(kidName((R&&R.kid)||activeKid())||'').trim()}catch(e){return''}}
+function nagWho(){try{return String(spokenKidName((R&&R.kid)||activeKid())||'').trim()}catch(e){return''}}
 // "Name, reminder" — first letter lower-cased only where the language allows it (never German nouns, never English "I")
 function withName(m){const n=nagWho();if(!n)return m;const lc=nagLang();
  if(/^(en|es|fr|pt|it|ru)$/.test(lc)&&!(lc==='en'&&/^I\b/.test(m)))m=m.replace(/^([¡¿"«“]*)(\p{Lu})(?!\p{Lu})/u,(a,p,c)=>p+c.toLowerCase());
@@ -604,8 +705,10 @@ function startNag(me,r){clearTimeout(check);const x=steps[me];let lastJ=-1;
   nudge(nagFill(V[j],x),'nag');
   later(NAG_GAP[0]+Math.floor(Math.random()*(NAG_GAP[1]-NAG_GAP[0]+1)),over)};
  over()}
-async function step(intro){clr();run++;greetingPhase=false;if(i<steps.length&&steps[i].weather&&warm())steps.splice(i,1);if(i>=steps.length)return finish();
- const x=steps[i],me=i,r=run,txt=T(x)||'…',ad=typeof x==='object'&&x.auto===true&&!nagOn(x);$('step').textContent=txt;$('status').textContent='';bar();doneUI(x);adaptStart(x);
+async function step(intro){clr();run++;greetingPhase=false;if(i>=steps.length)return finish();
+ const x=steps[i],me=i,r=run;
+ if(x&&x.weather&&!WX&&okCity(setting('city',null))){try{await Promise.race([getWeather(),new Promise(res=>setTimeout(res,2000))])}catch(e){}if(i!==me||r!==run||!active||paused)return}
+ const txt=T(x)||'…',ad=typeof x==='object'&&x.auto===true&&!nagOn(x);$('step').textContent=txt;$('status').textContent='';bar();doneUI(x);adaptStart(x);
  if(x._sh)return runShower(me,r,intro);
  await say((intro?intro+' ':'')+(ad?txt:stepPrompt(txt)));if(i!==me||r!==run||!active||paused)return;
  if(x._shExit)return shExitLoop(me,r);
@@ -625,7 +728,6 @@ function next(){if(!active||paused)return;clr();
 async function finish(){clr();$('bar').style.width='100%';$('step').textContent=R.calm?'🌙':'🎉';active=false;finished=true;finishUI(true);await Speech.pauseListening();await Speech.speak(R.calm?RS.night:RS.finish);releaseWake()}
 async function stop(){if(typeof Adapt!=='undefined')Adapt.abandon();active=false;run++;clr();await Speech.pauseListening();Speech.stopSpeaking();await Speech.speak(RS.stopped);releaseWake();scrubSendButtons();home()}
 // v1.2.15: "I am not done" must never count as done. A "not / not yet" word anywhere wins; otherwise a done phrase must be heard.
-const reEsc=s=>s.replace(/[.*+?^$()|[\]\\{}]/g,'\\$&');
 function normHeard(x){return ' '+String(x||'').toLowerCase().replace(/[’‘´]/g,"'").replace(/[.,!?¿¡;:"“”«»„。！？、，]/g,' ').replace(/\s+/g,' ').trim()+' '}
 function hasPhrase(x,p,inword){p=String(p||'').toLowerCase().replace(/[’‘´]/g,"'").trim();if(!p)return false;
  if(inword&&/[^\x00-\x7f]/.test(p))return x.includes(p);
@@ -733,7 +835,7 @@ function editCancel(){EDR=null;EDR0='';home()}
 async function editBack(){if(editDirty()&&!(await askYesNo(t('discardQ'),t('yesB'),t('noB'))))return;editCancel()}
 $('erCancel').onclick=()=>editCancel();
 document.querySelectorAll('.erBack').forEach(b=>b.onclick=e=>{e.preventDefault();editBack()});
-$('erSave').onclick=()=>{collectSteps($('erSteps'),EDR);EDR.name=$('erName').value.trim()||EDR.name;EDR.doneBy=$('erDoneBy').value;const R=allR();R[EDR.id]=EDR;saveR(R);showHSAfterSave(allR()[EDR.id])};
+$('erSave').onclick=()=>{collectSteps($('erSteps'),EDR);EDR.name=capFirst($('erName').value.trim())||EDR.name;EDR.doneBy=$('erDoneBy').value;const R=allR();R[EDR.id]=EDR;saveR(R);showHSAfterSave(allR()[EDR.id])};
 $('erHS').onclick=()=>$('erSave').onclick();
 $('erDel').onclick=()=>{if(!confirm(t('del')+'?'))return;const R=allR();delete R[EDR.id];saveR(R);home()};
 // ---------- self-update (critical for iOS home-screen / standalone) ----------

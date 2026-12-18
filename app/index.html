@@ -4,7 +4,7 @@
 <meta name="description" content="DigiMaa: step-by-step spoken routines with praise after every step. By Net Zero Strategic, LLC.">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="DigiMaa" id="appTitle"><meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#4f46e5"><link rel="manifest" href="manifest.webmanifest" id="manifest"><link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-192.png" id="touchIcon">
-<link rel="stylesheet" href="style.css?v=1.2.16"></head><body>
+<link rel="stylesheet" href="style.css?v=1.2.18"></head><body>
 <header><b data-t="title" id="appLogo">DigiMaa</b><span id="trialTag" class="small"></span></header>
 <main>
 <section id="ob" hidden><div class="prog"><span id="obProg"></span></div><div class="dots" id="obDots"></div><div id="obBody"></div>
@@ -14,7 +14,7 @@
  <button id="newR" class="add">＋ <span data-t="newR"></span></button>
  <label><span data-t="lang"></span><select id="lang"></select></label>
  <label><span data-t="mode"></span><select id="mode"><option value="touch" data-t="touch"></option><option value="voice" data-t="voice"></option></select></label>
- <label><span data-t="childQ"></span><input id="kid" autocomplete="off"></label>
+ <label><span data-t="childQ"></span><input id="kid" autocomplete="off"><span id="kidErr" class="fieldErr" hidden></span></label>
  <label><span data-t="tempSet"></span><select id="tempSel"><option value="auto" data-t="tAuto"></option><option value="C">°C</option><option value="F">°F</option></select></label>
  <label><span data-t="praiseSet"></span><select id="praiseSel"><option value="every" data-t="pEvery"></option><option value="some" data-t="pSome"></option><option value="end" data-t="pEnd"></option></select></label>
  <label><span data-t="checkSet"></span><select id="checkSel"><option value="120" data-t="ckYes"></option><option value="0" data-t="ckOff"></option></select></label>
@@ -36,7 +36,7 @@
  <button id="homeBtn" class="big homeBtn" hidden>🏠 Home</button>
  <div class="row3"><button data-c="back" data-t="back"></button><button data-c="repeat" data-t="repeat"></button><button data-c="pause" id="pauseBtn" data-t="pause"></button><button data-c="stop" data-t="stop"></button></div>
 </section>
-<section id="edit" hidden><button type="button" class="erBack backBtn">← <span data-t="backB">Back</span></button><label for="erName" class="muted small">✏️ Routine name</label><input id="erName" placeholder="Routine name" aria-label="Routine name"><label><span data-t="doneBy"></span><input type="time" id="erDoneBy"></label><div id="erSteps"></div>
+<section id="edit" hidden><button type="button" class="erBack backBtn">← <span data-t="backB">Back</span></button><label for="erName" class="muted small">✏️ Routine name</label><input id="erName" autocapitalize="sentences" placeholder="Routine name" aria-label="Routine name"><label><span data-t="doneBy"></span><input type="time" id="erDoneBy"></label><div id="erSteps"></div>
  <div class="row erActions"><button id="erSave" class="primary" data-t="save"></button><button id="erCancel" data-t="cancel">Cancel</button></div>
  <div class="row"><button id="erHS" data-t="pin"></button><button id="erDel" data-t="del"></button></div>
  <button type="button" class="erBack backBtn">← <span data-t="backB">Back</span></button></section>
@@ -54,12 +54,12 @@
  <p class="muted small" data-t="bringHelp"></p>
 </section>
 <section id="about" hidden>
- <h2>DigiMaa</h2><p>Version <span id="aboutVer">1.2.16</span></p><p>Published by <b>Net Zero Strategic, LLC</b>.</p>
+ <h2>DigiMaa</h2><p>Version <span id="aboutVer">1.2.18</span></p><p>Published by <b>Net Zero Strategic, LLC</b>.</p>
  <p>© 2026 Net Zero Strategic, LLC. All rights reserved.</p>
  <p><a href="../privacy.html" data-t="privacy"></a> · <a href="../terms.html" data-t="terms"></a></p>
  <p class="links"><a href="#" class="toHome">←</a></p>
 </section>
 </main><div id="sheet" class="sheet" hidden><div class="sheetIn" id="sheetIn"></div></div>
-<footer>© 2026 Net Zero Strategic, LLC · <span id="appVerLabel">v1.2.16</span></footer>
-<script src="i18n.js?v=1.2.16"></script><script src="i18n-ob.js?v=1.2.16"></script><script src="i18n-sub.js?v=1.2.16"></script><script src="i18n-ux.js?v=1.2.16"></script><script src="i18n-ux2.js?v=1.2.16"></script><script src="i18n-hs.js?v=1.2.16"></script><script src="i18n-nag.js?v=1.2.16"></script><script src="i18n-wx.js?v=1.2.16"></script><script src="i18n-v15.js?v=1.2.16"></script><script src="i18n-v16.js?v=1.2.16"></script><script src="subscription.js?v=1.2.16"></script><script src="speech.js?v=1.2.16"></script><script src="adapt.js?v=1.2.16"></script><script src="app.js?v=1.2.16"></script>
+<footer>© 2026 Net Zero Strategic, LLC · <span id="appVerLabel">v1.2.18</span></footer>
+<script src="i18n.js?v=1.2.18"></script><script src="i18n-ob.js?v=1.2.18"></script><script src="i18n-sub.js?v=1.2.18"></script><script src="i18n-ux.js?v=1.2.18"></script><script src="i18n-ux2.js?v=1.2.18"></script><script src="i18n-hs.js?v=1.2.18"></script><script src="i18n-nag.js?v=1.2.18"></script><script src="i18n-wx.js?v=1.2.18"></script><script src="i18n-v15.js?v=1.2.18"></script><script src="i18n-v16.js?v=1.2.18"></script><script src="subscription.js?v=1.2.18"></script><script src="speech.js?v=1.2.18"></script><script src="adapt.js?v=1.2.18"></script><script src="app.js?v=1.2.18"></script>
 </body></html>
