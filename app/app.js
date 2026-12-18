@@ -1,0 +1,790 @@
+// DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © Net Zero Strategic, LLC
+const APP_VER='1.2.16';
+const $=id=>document.getElementById(id),clone=o=>JSON.parse(JSON.stringify(o)),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const nav2=(navigator.language||'en').slice(0,2);
+let L=LS.get('lang',null)||(I18N[nav2]?nav2:'en');const S=()=>I18N[L],SL=l=>I18N[l]||I18N.en;
+const EMOJIS=['☀️','🌙','📚','🪥','🚿','🧸','🎒','⭐','🌈','🦖','⚽','🎨'],COLORS=['#f97316','#1e3a8a','#16a34a','#db2777','#7c3aed','#0891b2','#ca8a04','#dc2626'];
+const IOS_UA=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const PLATFORM=NATIVE?Capacitor.getPlatform():null; // 'ios' | 'android' | null (web)
+const isStandalone=()=>!NATIVE&&(window.matchMedia('(display-mode: standalone)').matches||!!navigator.standalone);
+const isIOSSafari=()=>{const ua=navigator.userAgent;return IOS_UA&&/Safari/i.test(ua)&&!/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua)};
+let deferredPrompt=null;
+if(!NATIVE)window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e});
+// iOS Safari: <link rel=manifest> start_url overrides the current URL on Add to Home Screen — remove it so ?r=…#d=… is what gets pinned.
+// v1.2.5: keep a manifest WITHOUT start_url on iOS → Safari pins the CURRENT URL (with ?child=1&share=1&r=&d=) and opens standalone.
+function ensureStaticManifest(){let m=$('manifest');if(!m){m=document.createElement('link');m.rel='manifest';m.id='manifest';document.head.appendChild(m)}if(m.getAttribute('href')!=='manifest.webmanifest')m.href='manifest.webmanifest'}
+(function(){if(IOS_UA)ensureStaticManifest()})();
+let _syncT=null;function queueSyncUrl(r){if(NATIVE||isStandalone())return;clearTimeout(_syncT);_syncT=setTimeout(()=>syncHomeUrl(r),0)}
+// ---------- storage ----------
+const allR=()=>LS.get('routines',{});
+function saveR(r){LS.set('routines',r);queueSyncUrl()}
+const setting=(k,d)=>LS.get(k,d);
+
+// ---------- child mode (device that received a Send-to-child link) ----------
+function isChildMode(){return LS.get('childMode',null)===true}
+function enableChildMode(){LS.set('childMode',true);LS.set('seenShare',true)}
+function disableChildMode(){LS.set('childMode',false);LS.set('parentDevice',true)}
+function markParentDevice(){LS.set('parentDevice',true)}
+function scrubSendButtons(){ // never show Send-to-child chrome in child mode
+  ['sendChildBtn','sendChildHS','copyCodeHome','copyCodeBtn'].forEach(id=>{const e=$(id);if(e)e.remove()});
+  const box=$('shareBox');if(box)box.remove();
+  document.querySelectorAll('#sendChildHS,#sendChildBtn,.shareBox').forEach(e=>e.remove())}
+function migrateChildMode(){
+  // URL flags always win (re-enable after parent unlock when a fresh share/child link opens)
+  try{const u=new URL(location.href);if(u.searchParams.get('child')==='1'||u.searchParams.get('share')==='1'){LS.set('seenShare',true);enableChildMode();return}}catch(e){}
+  if(LS.get('childMode',null)!=null)return; // already decided (true or false)
+  let hit=false;
+  try{hit=Object.values(allR()).some(r=>r&&r.fromShare)}catch(e){}
+  if(!hit)hit=!!LS.get('seenShare',false);
+  // Packed start URL left on an old home-screen pin (?r=&d=) — treat as share origin
+  if(!hit){try{const u=new URL(location.href);if(u.searchParams.get('d')){LS.set('seenShare',true);hit=true}}catch(e){}}
+  if(hit)LS.set('childMode',true)}
+function kidHi(){const nm=kidName(activeKid())||'',p=dayPart(),EN=I18N.en,RS=S();
+  const k={M:'todM',A:'todA',E:'todE'}[p];
+  const tod=RS[k]||RS.todHi||EN[k]||EN.todHi||'Hi';
+  return nm?(tod+', '+nm+'!'):(tod+'!')}
+function childHome(){migrateChildMode();applyLang();scrubSendButtons();paintVer();
+  $('childGreet').textContent=kidHi();
+  const box=$('childList');box.innerHTML='';
+  const list=sharedList();
+  if(!list.length){box.innerHTML='<p class="muted">…</p>'}
+  list.forEach(r=>{const b=document.createElement('button');b.className='big childStart';
+    b.style.background=r.color||'#4f46e5';b.textContent=(r.emoji||'⭐')+' '+(r.name||'');
+    b.onclick=()=>start(r.id,'childHome');box.appendChild(b)});
+  if($('trialTag'))$('trialTag').textContent='';
+  show('childHome')}
+function askParentGate(){const a=2+Math.floor(Math.random()*8),b=2+Math.floor(Math.random()*8);
+  const ans=prompt(t('parentGate',{a,b})||('Parent: what is '+a+' + '+b+'?'));
+  if(ans==null)return false;
+  if(String(ans).trim()===String(a+b)){disableChildMode();home();return true}
+  alert(t('parentGateWrong')||'Try again');return false}
+// v1.2.15: tapping "DigiMaa" at the top goes to the home page (asks first if a routine is running)
+function goHome(){if(!$('run').hidden){if(active||finished)return askStop();return leaveRun()}
+ if(!$('edit').hidden)return editBack();
+ if(!$('ob').hidden&&!Object.keys(allR()).length)return; // first-time setup: nothing to go back to yet
+ home()}
+(function(){const lg=$('appLogo');if(!lg||lg._homeWired)return;lg._homeWired=true;lg.setAttribute('role','link');lg.tabIndex=0;lg.style.cursor='pointer';
+ lg.addEventListener('click',()=>goHome());lg.addEventListener('keydown',e=>{if(e.key==='Enter')goHome()})})();
+function wireParentEscape(){const logo=$('appLogo')||document.querySelector('header b');
+  if(logo&&!logo._parentWired){logo._parentWired=true;let t0=0,tm=null;
+    const down=()=>{t0=Date.now();tm=setTimeout(()=>{if(isChildMode())askParentGate()},3000)};
+    const up=()=>{clearTimeout(tm)};
+    logo.addEventListener('pointerdown',down);logo.addEventListener('pointerup',up);logo.addEventListener('pointerleave',up);
+    logo.addEventListener('touchstart',down,{passive:true});logo.addEventListener('touchend',up)}
+  const a=$('toParent');if(a&&!a._wired){a._wired=true;a.onclick=e=>{e.preventDefault();askParentGate()}}}
+function t(k,v){let s=S()[k];if(s==null)s=I18N.en[k];if(v)for(const x in v)s=s.split('{'+x+'}').join(v[x]);return s}
+function applyLang(){const s=S();document.documentElement.lang=L;document.documentElement.dir=s.rtl?'rtl':'ltr';Speech.lang=s.tts;
+ document.querySelectorAll('[data-t]').forEach(e=>{const v=s[e.dataset.t]??I18N.en[e.dataset.t];if(v!=null)e.textContent=v});
+ const d=Math.ceil(SUB.trialLeft());$('trialTag').textContent=(SUB.native()||SUB.hasPro())?'':(d>0?t('trialLeft',{d}):'');if($('paywall')&&!$('paywall').hidden)SUB.paintPrices();if($('city'))$('city').placeholder=t('cityPh')||'';if($('ob')&&!$('ob').hidden)paintObNext()}
+function show(id){['ob','home','childHome','launch','run','edit','paywall','about','bring'].forEach(s=>$(s).hidden=s!==id);if(id==='childHome'||isChildMode())scrubSendButtons();window.scrollTo(0,0)}
+{const _show=show;show=function(id){_show(id);if(id==='paywall'){SUB.paintPrices();SUB.loadPrices()}}}
+// ---------- access policy ----------
+// 7-day trial from first launch unlocks everything. The FIRST routine can always be created (onboarding is never paywalled).
+// After the trial: running any routine or creating a 2nd+ routine requires the subscription.
+const canCreate=()=>Object.keys(allR()).length===0||SUB.hasAccess();
+const canRun=()=>isChildMode()||SUB.hasAccess();
+$('buyM').onclick=async()=>{if(await SUB.buy('monthly'))home()};$('buyY').onclick=async()=>{if(await SUB.buy('yearly'))home()};
+$('restore').onclick=async()=>{if(await SUB.restore())home()};$('trial').onclick=()=>SUB.buy('yearly').then(ok=>ok&&home());
+document.querySelectorAll('.toHome').forEach(a=>a.onclick=e=>{e.preventDefault();home()});
+$('toAbout').onclick=e=>{e.preventDefault();show('about')};
+// ---------- home ----------
+function home(){if(isChildMode())return childHome();markParentDevice();syncHomeUrl();applyLang();
+ $('lang').innerHTML=Object.entries(I18N).map(([k,v])=>`<option value="${k}">${v.name}</option>`).join('');$('lang').value=L;
+ if(Object.keys(allR()).length)ensureKidNamed(activeKid());
+ $('mode').value=setting('mode','touch');$('kid').value=kidName(activeKid());$('praiseSel').value=setting('praise','every');$('checkSel').value=String(setting('checkin',120));$('tempSel').value=setting('tempUnit','auto');renderKids();$('useWeather').checked=setting('weather',true);renderCity();
+ const R=allR();$('rlist').innerHTML='';
+ Object.values(R).filter(r=>!r.kid||r.kid===activeKid()).forEach(r=>{const d=document.createElement('div');d.className='rrow';
+  d.innerHTML=`<button class="rbtn" style="background:${r.color}">${r.emoji} ${esc(r.name)}</button><button class="s" title="edit">✏️</button><button class="s" title="home screen">📲</button>`;
+  const b=d.querySelectorAll('button');b[0].onclick=()=>canRun()?start(r.id,'home'):show('paywall');b[1].onclick=()=>openEditor(r.id);b[2].onclick=()=>{OB_R=r;wiz.page='hs';wiz.single=true;show('ob');renderOb()};
+  $('rlist').appendChild(d)});renderSub();show('home');
+ if(Object.keys(R).length&&!isChildMode()){let box=$('shareBox');if(!box){box=document.createElement('div');box.id='shareBox';box.className='shareBox';$('rlist').after(box)}
+  box.innerHTML=`<button type="button" class="big" id="sendChildBtn">📤 ${esc(t('sendChild'))}</button>`+
+   ((!NATIVE&&!isStandalone())?`<button type="button" id="copyCodeHome">📋 ${esc(t('copyCode'))}</button><p class="muted small">${esc(t('hsCheckUrl'))}</p>`:'');
+  $('sendChildBtn').onclick=()=>sendToChild();const cc=$('copyCodeHome');if(cc)cc.onclick=copyRoutineCode}
+ else{const box=$('shareBox');if(box)box.remove()}}
+
+$('lang').onchange=()=>{L=$('lang').value;LS.set('lang',L);home()};
+$('mode').onchange=()=>{LS.set('mode',$('mode').value);queueSyncUrl()};$('kid').onchange=()=>{setKidName($('kid').value.trim());renderKids();queueSyncUrl()};$('tempSel').onchange=()=>{LS.set('tempUnit',$('tempSel').value);queueSyncUrl()};$('praiseSel').onchange=()=>{LS.set('praise',$('praiseSel').value);queueSyncUrl()};$('checkSel').onchange=()=>{LS.set('checkin',+$('checkSel').value);queueSyncUrl()};$('useWeather').onchange=()=>{LS.set('weather',$('useWeather').checked);queueSyncUrl()};$('city').onchange=()=>setCity($('city').value);
+$('newR').onclick=()=>{markParentDevice();canCreate()?startWizard(true):show('paywall')};
+function nextPersonName(k){const used=new Set((k||[]).map(x=>(x.name||'').trim().toLowerCase()));let n=1;while(used.has(String(t('personDef',{n})||'Person '+n).toLowerCase()))n++;return t('personDef',{n})||('Person '+n)}
+function ensureKidNamed(id){const k=kids();const x=k.find(y=>y.id===id)||k[0];if(x&&!(x.name||'').trim()){x.name=nextPersonName(k);LS.set('kids',k)}return x}
+function renderKids(){const k=kids(),a=activeKid(),bar=$('kidBar'),hasR=Object.keys(allR()).length>0;
+ if(hasR)k.forEach(x=>{if(!(x.name||'').trim())x.name=nextPersonName(k)});
+ bar.innerHTML=(k.length>1||k[0].name||hasR?k.map(x=>`<button class="chip${x.id===a?' on':''}" data-kid="${x.id}">👤 ${esc(x.name||nextPersonName(k))}</button>`).join(''):'')+`<button class="chip" id="addKid">＋ ${esc(t('addKid'))}</button>`;
+ bar.querySelectorAll('[data-kid]').forEach(b=>b.onclick=()=>{LS.set('kidActive',b.dataset.kid);home()});
+ // v1.2.15: delete a person (only when there is more than one), after a clear question
+ if(k.length>1){const d=document.createElement('button');d.className='chip delKid';d.id='delKid';d.textContent='🗑 '+t('delKid');bar.appendChild(d);
+  d.onclick=async()=>{const id=activeKid(),nm=kidName(id)||'…';
+   if(!(await askYesNo(t('delKidQ',{n:nm}),t('del'),t('noB'),true)))return;
+   const k2=kids().filter(x=>x.id!==id);if(!k2.length)return;LS.set('kids',k2);LS.set('kidActive',k2[0].id);
+   const R=allR();Object.keys(R).forEach(rid=>{if(R[rid]&&R[rid].kid===id)delete R[rid]});saveR(R);home()}}
+ // v1.2.16: adding a person ALWAYS creates a distinct new profile (never overwrites an existing unnamed profile)
+ $('addKid').onclick=()=>{const raw=prompt(t('childQ'));if(raw===null)return;const k2=kids();
+  k2.forEach(x=>{if(!(x.name||'').trim())x.name=nextPersonName(k2)});
+  const n=raw.trim()||nextPersonName(k2);
+  const id='k'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+  k2.push({id,name:n});LS.set('kids',k2);LS.set('kidActive',id);home()}}
+// ---------- subscription status (home page only; never touches a running routine) ----------
+const fmtD=ms=>new Intl.DateTimeFormat(L,{dateStyle:'medium'}).format(new Date(ms));
+function renderSub(){const st=SUB.status,w=SUB.warning(),bn=$('subBanner');
+ const key=w&&(w+':'+(st.exp||st.billingIssue));
+ if(w&&LS.get('dismissed',null)!==key){bn.hidden=false;bn.className='banner'+(w==='billing'?' bad':'');
+  bn.innerHTML=w==='billing'?`<span>⚠️ ${esc(t('bannerBill',{store:SUB.storeName()}))}</span><a class="primary" style="padding:8px 12px;border-radius:10px;text-decoration:none" href="${esc(SUB.manageURL())}" target="_blank" rel="noopener">${esc(t('manage'))}</a><button class="x">✕</button>`
+   :`<span>⏳ ${esc(t('bannerExp',{d:fmtD(st.exp)}))}</span><button class="primary rn">${esc(t('renew'))}</button><button class="x">✕</button>`;
+  bn.querySelector('.x').onclick=()=>{LS.set('dismissed',key);bn.hidden=true};const rn=bn.querySelector('.rn');if(rn)rn.onclick=()=>show('paywall')}
+ else bn.hidden=true;
+ let line;if(st&&SUB.hasPro()){const plan=/year|annual/i.test(st.product||'')?t('stYearly'):t('stMonthly');
+  line=plan+(st.exp?' · '+(st.willRenew&&st.exp>Date.now()?t('stRenews',{d:fmtD(st.exp)}):t('stExpires',{d:fmtD(st.exp)})):'')}
+ else{const d=Math.ceil(SUB.trialLeft());line=(!SUB.native()&&d>0)?t('trialLeft',{d}):t('stNone')}
+ if(SUB.offline)line+=' · '+t('stOffline');$('subLine').textContent=line;$('manageSub').href=SUB.manageURL()}
+SUB.onChange(()=>{applyLang();if(!$('home').hidden)renderSub()});
+// ---------- routine builder (fast, tap-first) ----------
+// First run: device → language → pick a routine → tap steps → name & look → child's name → voice/touch → all set.
+// Later routines: pick → steps → look → all set. "⚡ School morning" makes the ready-made routine and starts it in one tap.
+const FIRST=['device','lang','pick','steps','look','prefs','hs'],LATER=['pick','steps','look','hs'];
+function isCreatePage(p){return !!(wiz.pages&&wiz.pages[wiz.pages.indexOf(p)+1]==='hs')}
+function paintObNext(){const b=$('obNext'),p=wiz&&wiz.page;if(!b||!p)return;b.hidden=p==='pick';
+ b.textContent=p==='hs'?t('allSet')+' 🎉':isCreatePage(p)?t('makeR')+' ✨':t('next')}
+const EMO={morning:['🚽','🧼','🚿','🧖','👕','🧥','💇','🥣','🍽️','🎒','👟'],bedtime:['🚽','🧼','🪥','💧','👚','🛏️'],homework:['📚','🧹','📖','✏️','🧃','✅','🎒']};
+let wiz={},OB_R=null;
+function startWizard(later){wiz={pages:later?LATER:FIRST,type:null,items:[],device:setting('device',PLATFORM||(IOS_UA?'ios':/Android/i.test(navigator.userAgent)?'android':'ios'))};
+ wiz.page=wiz.pages[0];OB_R=null;show('ob');renderOb()}
+function template(type){const s=S();const mk=(arr,em,on)=>arr.map((x,n)=>x.weather?{weather:true,emoji:'🧥',on}:Object.assign({emoji:em[n]||'⭐',on},typeof x==='string'?{text:x}:clone(x)));
+ if(type==='custom'){const seen=new Set();return [...mk(s.morning,EMO.morning,false),...mk(s.bedtime,EMO.bedtime,false),...mk(s.hwSteps,EMO.homework,false)].filter(x=>{const k=x.weather?'w':x.text;return !seen.has(k)&&seen.add(k)})}
+ return mk({morning:s.morning,bedtime:s.bedtime,homework:s.hwSteps}[type],EMO[type],true)}
+function makeRoutine(type,items){const s=S();return {id:'r'+Date.now().toString(36),kid:activeKid(),name:{morning:t('schoolM'),bedtime:s.bName,homework:t('afterSchool')}[type]||t('makeOwn'),
+ emoji:{morning:'☀️',bedtime:'🌙',homework:'📚'}[type]||'⭐',color:{morning:'#f97316',bedtime:'#1e3a8a',homework:'#16a34a'}[type]||'#7c3aed',lang:L,calm:type==='bedtime',doneBy:'',
+ steps:items.filter(x=>x.on&&(x.weather?setting('weather',true):true)).map(x=>{const y=clone(x);delete y.on;return y})}}
+function quickStart(){const r=makeRoutine('morning',template('morning'));const R=allR();R[r.id]=r;saveR(R);if(!SUB.hasAccess()&&Object.keys(R).length>1)return show('paywall');start(r.id)}
+function micBtn(input){if(!(NATIVE||window.SpeechRecognition||window.webkitSpeechRecognition))return '';return `<button class="mic" data-for="${input}">🎤</button>`}
+function wireMics(){document.querySelectorAll('#obBody .mic').forEach(b=>b.onclick=async()=>{b.disabled=true;const v=await Speech.dictate(S().tts);b.disabled=false;if(v){const i=$(b.dataset.for);i.value=v;i.dispatchEvent(new Event('input'));if(b.dataset.for==='ownIn')$('ownAdd').click()}})}
+const dayNames=()=>[...Array(7)].map((_,d)=>new Intl.DateTimeFormat(L,{weekday:'short'}).format(new Date(2024,0,7+d)));
+const tag=x=>[x.wait?Math.round(x.wait/60)+' '+t('minutes')+(x.nag?' 🔔':''):'',x.days?x.days.map(d=>dayNames()[d]).join(' '):''].filter(Boolean).join(' · ');
+function renderOb(){const B=$('obBody'),p=wiz.page,s=S();applyLang();
+ const idx=wiz.pages?wiz.pages.indexOf(p):0,n=wiz.pages?wiz.pages.length:1;$('obProg').textContent=wiz.single?'':t('progress',{a:idx+1,b:n});$('obDots').innerHTML=`<i style="width:${(idx+1)/n*100}%"></i>`;
+ $('obBack').style.visibility=(wiz.single||idx<=0)?'hidden':'visible';
+ paintObNext();
+ const choice=(arr,cur,key)=>arr.map(([v,l])=>`<button class="choice${cur===v?' on':''}" data-v="${v}" data-k="${key}">${esc(l)}</button>`).join('');
+ if(p==='device')B.innerHTML=`<div class="q">${esc(t('obDevice'))}</div>${choice([['ios','📱 '+t('iphone')],['android','🤖 '+t('android')]],wiz.device,'device')}<p class="muted">${esc(t('detected',{d:wiz.device==='ios'?'iPhone':'Android'}))}</p>`;
+ else if(p==='lang')B.innerHTML=`<div class="q">${esc(t('obLang'))}</div>`+Object.entries(I18N).map(([k,v])=>`<button class="choice${k===L?' on':''}" data-v="${k}" data-k="lang">${v.name}</button>`).join('');
+ else if(p==='pick'){B.innerHTML=`<div class="q">${esc(t('pickQ'))}</div><div class="cards">`+
+   [['morning','☀️',t('schoolM')],['bedtime','🌙',s.bName],['homework','🎒',t('afterSchool')],['custom','✨',t('makeOwn')]].map(([v,e,l])=>`<button class="card" data-pick="${v}"><span class="e">${e}</span>${esc(l)}</button>`).join('')+'</div>';
+  B.querySelectorAll('[data-pick]').forEach(c=>c.onclick=()=>{const v=c.dataset.pick;if(wiz.type!==v){wiz.type=v;wiz.items=template(v)}wiz.page='steps';renderOb()})}
+ else if(p==='steps'){const on=wiz.items.filter(x=>x.on).length;
+  B.innerHTML=`<div class="q">${esc(t('stepsQ'))}</div><p class="muted small">${esc(t('dragHint'))} · ✓ ${on}</p><ul class="slist" id="slist">`+
+   wiz.items.map((x,n)=>`<li class="srow ${x.on?'on':'off'}" data-n="${n}"><span class="h" aria-label="drag">☰</span><span class="e">${x.emoji}</span><button class="tx" data-tg="${n}">${esc(x.weather?t('weatherStep'):x.text)}<br><span class="tag">${esc(tag(x))}</span></button><button class="mv" data-ex="${n}" aria-label="more">⏱</button><span style="display:flex;flex-direction:column"><button class="mv" data-u="${n}" aria-label="up">↑</button><button class="mv" data-d="${n}" aria-label="down">↓</button></span><button class="ck" data-tg="${n}">${x.on?'✓':'+'}</button></li>`).join('')+
+   `</ul><div class="inrow"><input id="ownIn" placeholder="${esc(t('addOwn'))}"><button id="ownAdd">＋</button>${micBtn('ownIn')}</div>`;
+  B.querySelectorAll('[data-tg]').forEach(b=>b.onclick=()=>{const x=wiz.items[b.dataset.tg];x.on=!x.on;renderOb()});
+  B.querySelectorAll('[data-ex]').forEach(b=>b.onclick=()=>openSheet(wiz.items[b.dataset.ex]));
+  const mv=(n,d)=>{const m=n+d;if(m<0||m>=wiz.items.length)return;[wiz.items[n],wiz.items[m]]=[wiz.items[m],wiz.items[n]];renderOb()};
+  B.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>mv(+b.dataset.u,-1));B.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>mv(+b.dataset.d,1));
+  const add=()=>{const v=$('ownIn').value.trim();if(v){wiz.items.push({text:v,emoji:'⭐',on:true});renderOb();$('ownIn').focus()}};$('ownAdd').onclick=add;$('ownIn').onkeydown=e=>{if(e.key==='Enter')add()};
+  wireDrag($('slist'));wireMics()}
+ else if(p==='look'){const r=wiz.draft;B.innerHTML=`<div class="q">${esc(t('lookQ'))}</div><div class="bigicon" style="background:${r.color}">${r.emoji}</div>
+  <div class="inrow"><input id="rnIn" value="${esc(r.name)}" aria-label="${esc(t('rName'))}">${micBtn('rnIn')}</div>
+  <div class="chips">${EMOJIS.map(e=>`<button class="chip emo${r.emoji===e?' on':''}" data-e="${e}">${e}</button>`).join('')}</div>
+  <div class="chips">${COLORS.map(c=>`<button class="sw${r.color===c?' on':''}" data-c2="${c}" style="background:${c}"></button>`).join('')}</div>
+  <label>⏰ ${esc(t('doneBy'))}<input type="time" id="dbIn" value="${r.doneBy||''}"></label>`;
+  $('rnIn').oninput=e=>r.name=e.target.value;$('dbIn').onchange=e=>r.doneBy=e.target.value;
+  B.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{r.emoji=b.dataset.e;renderOb()});B.querySelectorAll('[data-c2]').forEach(b=>b.onclick=()=>{r.color=b.dataset.c2;renderOb()});wireMics()}
+ else if(p==='prefs'){const m=setting('mode','touch');
+  B.innerHTML=`<div class="q">${esc(t('childQ'))}</div><div class="inrow"><input id="kidIn" value="${esc(kidName(activeKid()))}" placeholder="${esc(t('personDef',{n:1})||'Person 1')}">${micBtn('kidIn')}</div>
+   <div class="q" style="margin-top:20px">${esc(t('modeQ'))}</div>${choice([['touch','👆 '+t('touch')],['voice','🎤 '+t('voice')]],m,'mode')}`+(m==='voice'?`<p class="muted">${esc(wiz.device==='ios'?t('speechIOS'):t('speechAndroid'))}</p>`:'');
+  $('kidIn').oninput=e=>setKidName(e.target.value.trim());wireMics()}
+ else if(p==='hs')renderHS(B,OB_R);
+ B.querySelectorAll('.choice').forEach(b=>b.onclick=()=>{const k=b.dataset.k,v=b.dataset.v;
+  if(k==='device'){wiz.device=v;LS.set('device',v)}else if(k==='lang'){L=v;LS.set('lang',v);wiz.type=null}else if(k==='mode')LS.set('mode',v);renderOb()})}
+function openSheet(x){const dn=dayNames(),el=$('sheetIn');const draw=()=>{const mins=x.wait?x.wait/60:0;
+ el.innerHTML=`<div class="q">${x.emoji} ${esc(x.weather?t('weatherStep'):x.text)}</div><b>⏱ ${esc(t('giveTime'))}</b><div class="chips">`+[0,1,2,5,10].map(m=>`<button class="chip${mins===m?' on':''}" data-m="${m}">${m?m+' '+esc(t('minutes')):esc(t('noTimer'))}</button>`).join('')+
+  `</div>`+(mins?`<b>🔔 ${esc(t('nagWhen'))}</b><div class="chips"><button class="chip${x.nag?'':' on'}" data-ng="0">➡️ ${esc(t('nagMove'))}</button><button class="chip${x.nag?' on':''}" data-ng="1">🔔 ${esc(t('nagStep'))}</button></div>`:'')+`<b>📅 ${esc(t('someDays'))}</b><div class="chips">`+dn.map((d,j)=>`<button class="chip${!x.days||x.days.includes(j)?' on':''}" data-dd="${j}">${d}</button>`).join('')+`</div><button class="big" id="sheetOk">${esc(t('okB'))}</button>`;
+ el.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{const m=+b.dataset.m;if(m){x.wait=m*60;if(!x.nag)x.auto=true}else{delete x.wait;delete x.auto;delete x.nag}draw()});
+ el.querySelectorAll('[data-ng]').forEach(b=>b.onclick=()=>{if(b.dataset.ng==='1'){x.nag=true;delete x.auto}else{delete x.nag;x.auto=true}draw()});
+ el.querySelectorAll('[data-dd]').forEach(b=>b.onclick=()=>{const j=+b.dataset.dd;let d=x.days||[0,1,2,3,4,5,6];d=d.includes(j)?d.filter(z=>z!==j):[...d,j].sort();if(!d.length)return;x.days=d.length===7?undefined:d;if(!x.days)delete x.days;draw()});
+ $('sheetOk').onclick=()=>{$('sheet').hidden=true;renderOb()}};draw();$('sheet').hidden=false}
+$('sheet').onclick=e=>{if(e.target.id==='sheet'){$('sheet').hidden=true;renderOb()}};
+function wireDrag(list){list.querySelectorAll('.h').forEach(h=>h.onpointerdown=e=>{e.preventDefault();const li=h.closest('li');let from=+li.dataset.n;li.classList.add('drag');
+ const mv=ev=>{ev.preventDefault();const over=document.elementFromPoint(ev.clientX,ev.clientY);const tli=over&&over.closest&&over.closest('#slist li');
+  if(ev.clientY<60)window.scrollBy(0,-12);else if(ev.clientY>innerHeight-60)window.scrollBy(0,12); // auto-scroll on long lists
+  if(!tli||tli===li)return;const to=+tli.dataset.n;const it=wiz.items.splice(from,1)[0];wiz.items.splice(to,0,it);(to>from?tli.after(li):tli.before(li));[...list.children].forEach((c,i)=>c.dataset.n=i);from=to};
+ const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);removeEventListener('pointercancel',up);li.classList.remove('drag');renderOb()};
+ addEventListener('pointermove',mv,{passive:false});addEventListener('pointerup',up);addEventListener('pointercancel',up)})}
+$('obBack').onclick=()=>{const i=wiz.pages.indexOf(wiz.page);if(i>0){wiz.page=wiz.pages[i-1];renderOb()}};
+$('obNext').onclick=()=>{const p=wiz.page;
+ if(p==='hs'){wiz={};return home()}
+ if(p==='steps'){if(!wiz.items.some(x=>x.on))return;const keep=wiz.draft;wiz.draft=makeRoutine(wiz.type,wiz.items);if(keep){wiz.draft.id=keep.id;wiz.draft.name=keep.name;wiz.draft.emoji=keep.emoji;wiz.draft.color=keep.color;wiz.draft.doneBy=keep.doneBy}}
+ if(p==='look'&&wiz.draft){wiz.draft.name=(wiz.draft.name||'').trim()||t('makeOwn')}
+ if(isCreatePage(p)&&wiz.draft){ensureKidNamed(activeKid());wiz.draft.kid=activeKid();const R=allR();wiz.draft.name=(wiz.draft.name||'').trim()||t('makeOwn');R[wiz.draft.id]=wiz.draft;saveR(R);OB_R=wiz.draft;syncHomeUrl(wiz.draft)}
+ wiz.page=wiz.pages[wiz.pages.indexOf(p)+1];renderOb()};
+// ---------- children ----------
+function kids(){let k=LS.get('kids',null);if(!k){k=[{id:'k1',name:setting('kid','')}];LS.set('kids',k);LS.set('kidActive','k1')}return k}
+const activeKid=()=>{const k=kids(),a=setting('kidActive',k[0].id);return k.some(x=>x.id===a)?a:k[0].id};
+const kidName=id=>(kids().find(x=>x.id===id)||{}).name||'';
+function setKidName(n){const k=kids(),a=activeKid();k.forEach(x=>{if(x.id===a)x.name=n});LS.set('kids',k);queueSyncUrl()}
+// ---------- home-screen entry per routine ----------
+// Pack setup into the QUERY STRING (?share=1&r=&d=) — iMessage and many apps strip #hash.
+// d= is compact JSON (short keys) + optional deflate-raw ('z' prefix), always base64url (no +/).
+function b64str(s){return btoa(unescape(encodeURIComponent(s))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+function b64(o){return b64str(typeof o==='string'?o:JSON.stringify(o))}
+function unb64(s){try{s=String(s).replace(/ /g,'+').replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return JSON.parse(decodeURIComponent(escape(atob(s))))}catch(e){return null}}
+function u8ToB64url(u8){let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,Math.min(i+0x8000,u8.length)));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+function b64urlToU8(s){s=String(s).replace(/ /g,'+').replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const bin=atob(s),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);return u8}
+function cStep(x){if(typeof x==='string')return x;if(x&&x.weather)return{w:1};const o={t:x.text};if(x.emoji&&x.emoji!=='⭐')o.e=x.emoji;if(x.wait)o.s=x.wait;if(x.auto!=null)o.a=x.auto===true?1:x.auto;if(x.days&&x.days.length)o.d=x.days;if(x.nag)o.g=1;return o}
+function xStep(x){if(typeof x==='string')return{text:x};if(x&&x.w)return{weather:true};const o={text:x.t||x.text||''};if(x.e||x.emoji)o.emoji=x.e||x.emoji;if(x.s||x.wait)o.wait=x.s||x.wait;if(x.a!=null||x.auto!=null)o.auto=x.a!=null?(x.a===1?true:x.a):x.auto;if(x.d||x.days)o.days=x.d||x.days;if(x.g||x.nag)o.nag=true;return o}
+function cRoutine(r){return{i:r.id,n:r.name,e:r.emoji,c:r.color,l:r.lang||L,k:r.kid,m:r.calm?1:0,b:r.doneBy||'',s:(r.steps||[]).map(cStep)}}
+function xRoutine(o){if(!o)return null;if(o.id&&o.steps)return o;return{id:o.i||o.id,name:o.n||o.name,emoji:o.e||o.emoji||'⭐',color:o.c||o.color||'#4f46e5',lang:o.l||o.lang||L,kid:o.k||o.kid,calm:!!(o.m||o.calm),doneBy:o.b||o.doneBy||'',steps:(o.s||o.steps||[]).map(xStep)}}
+// v1.2.15: a shared link carries ALL of the selected person's current routines (no deleted ones, no duplicates)
+function shareRoutines(r){const R=allR();let kid=null;try{kid=(r&&r.kid)||activeKid()}catch(e){}
+ const list=Object.values(R).filter(x=>x&&x.steps&&x.steps.length&&(!x.kid||!kid||x.kid===kid));
+ if(r&&r.steps&&!list.some(x=>x.id===r.id))list.unshift(r);
+ const seen=new Set(),out=[];list.forEach(x=>{const k=(x.name||'')+'|'+JSON.stringify(x.steps);if(seen.has(k)||seen.has('#'+x.id))return;seen.add(k);seen.add('#'+x.id);out.push(x)});return out}
+function packSetup(r,withList){let kn='';try{kn=kidName(r.kid||activeKid())}catch(e){}
+ const o=packSetup0(r,kn);if(withList){const rs=shareRoutines(r);if(rs.length>1||(rs[0]&&rs[0].id!==r.id))o.rs=rs.map(cRoutine)}return o}
+function packSetup0(r,kn){
+ return{v:1,r:cRoutine(r),k:kn,m:setting('mode','touch'),l:L,u:setting('tempUnit','auto'),p:setting('praise','every'),c:setting('checkin',120),w:setting('weather',true)?1:0,d:setting('device',wiz.device||null),y:setting('country',null),ct:cityPack()}}
+function unpackSetup(data){if(!data)return null;data=Object.assign({},data);if(data.r)data.r=xRoutine(data.r);if(Array.isArray(data.rs))data.rs=data.rs.map(xRoutine).filter(x=>x&&x.id);
+ if(data.kidName==null&&data.k!=null)data.kidName=data.k;if(data.mode==null&&data.m!=null)data.mode=data.m;
+ if(data.lang==null&&data.l!=null)data.lang=data.l;if(data.tempUnit==null&&data.u!=null)data.tempUnit=data.u;
+ if(data.praise==null&&data.p!=null)data.praise=data.p;if(data.checkin==null&&data.c!=null)data.checkin=data.c;
+ if(data.weather==null&&data.w!=null)data.weather=!!data.w;if(data.device==null&&data.d!=null)data.device=data.d;
+ if(data.country==null&&data.y!=null)data.country=data.y;if(data.city==null&&data.ct!=null)data.city=data.ct;if(data.nagStyle==null&&data.g!=null)data.nagStyle=data.g;return data}
+function encodePack(o){return b64(o)} // sync: compact JSON + base64url
+async function encodePackZ(o){const json=JSON.stringify(o);try{if(typeof CompressionStream!=='undefined'){
+  const ab=await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+  const z='z'+u8ToB64url(new Uint8Array(ab));if(z.length<b64str(json).length)return z}}catch(e){}return b64str(json)}
+function decodePack(s){if(!s)return null;if(s.charAt(0)==='z')return null; // needs async inflate
+ return unpackSetup(unb64(s))}
+async function decodePackAny(s){if(!s)return null;if(s.charAt(0)==='z'){try{
+  const u8=b64urlToU8(s.slice(1));const ab=await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+  return unpackSetup(JSON.parse(new TextDecoder().decode(ab)))}catch(e){return null}}
+ return unpackSetup(unb64(s))}
+async function extractPack(url){try{const u=new URL(url,location.origin);let data=null,id=u.searchParams.get('r');
+  let share=u.searchParams.get('share')==='1';
+  const child=u.searchParams.get('child')==='1';
+  const dq=u.searchParams.get('d');if(dq)data=await decodePackAny(dq);
+  // Legacy: packed payload in #d= / #r= (iMessage strips hash — kept for Safari / in-place open)
+  if(!data&&u.hash){const h=u.hash.charAt(0)==='#'?u.hash.slice(1):u.hash;let dv=null,hv=null;
+   try{const sp=new URLSearchParams(h.charAt(0)==='/'?h.slice(1):h);dv=sp.get('d');hv=sp.get('r')}catch(e){}
+   if(!dv){const m=/(?:^|[?&#/])d=([\s\S]*)/.exec(h);if(m)dv=m[1]}
+   if(!id&&hv)id=hv;
+   if(!id){const m=/(?:^|[?&#/])r=([^&]+)/.exec(h);if(m)id=decodeURIComponent(m[1])}
+   if(dv){try{data=await decodePackAny(decodeURIComponent(dv))}catch(e){data=await decodePackAny(dv)}}}
+  if(!id&&data&&data.r)id=data.r.id;
+  if(data&&data.r)share=true; // any packed routine → force-import path
+  return{id,data,share,child}}catch(e){return{id:null,data:null,share:false,child:false}}}
+function launchUrl(r){const d=encodePack(packSetup(r)),id=encodeURIComponent(r.id);
+  return location.origin+location.pathname+'?r='+id+'&d='+d}
+// child=1 FIRST so truncated iOS home-screen URLs still force child mode in that storage
+function childPinUrl(r,packed){r=r||primaryRoutine();const base=location.origin+location.pathname;
+  if(!r)return base+'?child=1';
+  // Prefer the parent's compressed pack (short URL → iOS pins it intact)
+  const d=packed||LS.get('pin_'+r.id,null)||encodePack(packSetup(r,true));
+  return base+'?child=1&share=1&r='+encodeURIComponent(r.id)+'&d='+encodeURIComponent(d)}
+const PUBLIC_BASE='https://digimaa.app/';
+function shareChildUrl(r,packed){r=r||primaryRoutine();if(!r)return PUBLIC_BASE+'?child=1';
+  const d=packed||encodePack(packSetup(r));
+  // child=1 first (short); then share + pack. iMessage-safe query only.
+  return PUBLIC_BASE+'?child=1&share=1&r='+encodeURIComponent(r.id)+'&d='+encodeURIComponent(d)}
+function toast(msg){let el=$('toast');if(!el){el=document.createElement('div');el.id='toast';el.className='toast';document.body.appendChild(el)}
+ el.textContent=msg;el.classList.add('on');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('on'),2200)}
+function resolveShareRoutine(r){r=r||OB_R||primaryRoutine();if(!r)return null;
+  try{const live=allR()[r.id];if(live)r=live}catch(e){}
+  if(!r.steps||!r.steps.length)return null;return r}
+async function sendToChild(r){markParentDevice();r=resolveShareRoutine(r);if(!r){toast(t('bringHelp'));return}
+  const packed=await encodePackZ(packSetup(r,true));
+  const url=shareChildUrl(r,packed);
+  if(/#d=/.test(url)){toast('Update DigiMaa (v'+APP_VER+') — old link format');return}
+  if(url.length>2200)console.warn('DigiMaa share URL long',url.length);
+  const nm=kidName(r.kid||activeKid())||'…';
+  const title=r.name||'DigiMaa',text=t('sendChildText',{r:r.name,n:nm})+'\n'+url;
+  if(navigator.share){try{await navigator.share({title,text,url});toast('v'+APP_VER);return}catch(e){if(e&&e.name==='AbortError')return}}
+  const done=()=>toast(t('linkCopied')+' · v'+APP_VER);
+  if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(url);done();return}catch(e){}}
+  const ta=document.createElement('textarea');ta.value=url;document.body.appendChild(ta);ta.select();try{document.execCommand('copy')}catch(e){}ta.remove();done()}
+function primaryRoutine(){const R=allR();let kid=null;try{kid=activeKid()}catch(e){}
+  const list=Object.values(R).filter(r=>!r.kid||!kid||r.kid===kid);return list[0]||Object.values(R)[0]||null}
+function pinUrlKeep(r){try{const u=new URL(location.href);return !!r&&u.searchParams.get('child')==='1'&&u.searchParams.get('r')===r.id&&!!u.searchParams.get('d')}catch(e){return false}}
+function syncHomeUrl(r){if(NATIVE||isStandalone())return;r=r||primaryRoutine();
+ if(!r){if(!/\?r=/.test(location.search)&&!/#d=/.test(location.hash))return;history.replaceState(null,'',location.pathname);setHeadFor(null);return}
+ // Never strip child=1/share=1 — iOS Add-to-Home-Screen pins whatever URL is showing
+ const pinChild=isChildMode()||!!LS.get('seenShare',false)||/[?&](child|share)=1/.test(location.search);
+ if(pinChild&&pinUrlKeep(r)){setHeadFor(r);return}
+ const url=pinChild?childPinUrl(r):launchUrl(r);
+ if(location.href!==url)history.replaceState(null,'',url);setHeadFor(r)}
+function iconDataUrl(r,size=180){const c=document.createElement('canvas');c.width=c.height=size;const g=c.getContext('2d');g.fillStyle=r.color||'#4f46e5';g.fillRect(0,0,size,size);
+ g.font=`${size*.6}px serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(r.emoji||'⭐',size/2,size*.55);return c.toDataURL('image/png')}
+function setHeadFor(r){document.title=r?r.name:'DigiMaa';if($('appTitle'))$('appTitle').content=r?r.name:'DigiMaa';
+ if($('touchIcon'))$('touchIcon').href=r?iconDataUrl(r,180):'icon-192.png';
+ if(IOS_UA){ensureStaticManifest();return}
+ let man=$('manifest');if(!man){man=document.createElement('link');man.rel='manifest';man.id='manifest';document.head.appendChild(man)}
+ if(!r){man.href='manifest.webmanifest';return}
+ const d=encodePack(packSetup(r));
+ man.href=`manifest.webmanifest?${(isChildMode()||LS.get('seenShare',false))?'ch=1&':''}r=${encodeURIComponent(r.id)}&n=${encodeURIComponent(r.name)}&e=${encodeURIComponent(r.emoji||'⭐')}&c=${encodeURIComponent(r.color||'#4f46e5')}&d=${d}`}
+function importSetup(data,id,asChild){if(!data||!data.r)return false;data=unpackSetup(data);const rid=id||data.r.id;if(!rid)return false;
+  if(data.lang&&I18N[data.lang]){L=data.lang;LS.set('lang',L)}
+  if(data.mode)LS.set('mode',data.mode);if(data.tempUnit)LS.set('tempUnit',data.tempUnit);if(data.praise)LS.set('praise',data.praise);
+  if(data.checkin!=null)LS.set('checkin',data.checkin);if(data.weather!=null)LS.set('weather',!!data.weather);
+  if(data.device)LS.set('device',data.device);if(data.country)LS.set('country',data.country);if(data.city){const c=cityUnpack(data.city);if(c)LS.set('city',c)} // old share links may still carry nagStyle; ignore it
+  const R=allR();const prev=R[rid];R[rid]=data.r;
+  if(asChild||(prev&&prev.fromShare)){R[rid].fromShare=true;enableChildMode()}
+  if(data.kidName){const k=kids();let c=k.find(x=>x.name===data.kidName);if(!c){if(k.length===1&&!k[0].name){k[0].name=data.kidName;c=k[0]}else{c={id:'k'+Date.now().toString(36),name:data.kidName};k.push(c)}LS.set('kids',k)}
+   R[rid].kid=c.id;LS.set('kidActive',c.id)}
+  // v1.2.15: the link's list replaces every routine that came from an earlier link (deleted or duplicate ones disappear).
+  // Routines this device made itself are never touched.
+  if(Array.isArray(data.rs)&&data.rs.length&&R[rid]&&R[rid].fromShare){const ids=new Set([rid]),kidId=R[rid].kid;
+   data.rs.forEach(x=>{if(!x||!x.id)return;ids.add(x.id);if(x.id===rid)return;const y=clone(x);y.fromShare=true;if(data.kidName)y.kid=kidId;R[x.id]=y});
+   Object.keys(R).forEach(k=>{if(!ids.has(k)&&R[k]&&R[k].fromShare)delete R[k]});
+   LS.set('shareIds',[...ids])}
+  else if(R[rid]&&R[rid].fromShare){const s=LS.get('shareIds',null);if(Array.isArray(s)&&!s.includes(rid)){s.push(rid);LS.set('shareIds',s)}}
+  saveR(R);return true}
+function sharedList(){const R=allR(),s=LS.get('shareIds',null);let list=Object.values(R).filter(Boolean);
+ if(Array.isArray(s)&&s.length){const f=s.map(id=>R[id]).filter(Boolean);if(f.length)list=f}
+ const seen=new Set();return list.filter(x=>{const k=(x.name||'')+'|'+JSON.stringify(x.steps||[]);if(seen.has(k))return false;seen.add(k);return true})}
+function routineCode(r){r=resolveShareRoutine(r);return r?encodePack(packSetup(r,true)):''}
+function copyRoutineCode(){const code=routineCode();if(!code)return;const done=()=>{[$('copyCodeBtn'),$('copyCodeHome')].forEach(b=>{if(b)b.textContent=t('codeCopied')})};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(code).then(done).catch(fallback);else fallback();
+  function fallback(){const ta=document.createElement('textarea');ta.value=code;document.body.appendChild(ta);ta.select();try{document.execCommand('copy')}catch(e){}ta.remove();done()}}
+function showAskResend(){applyLang();show('bring');const sec=$('bring');
+  sec.innerHTML='<div class="childGreet">👋</div><h2 style="text-align:center">'+esc(t('askResendT'))+'</h2><p style="text-align:center;font-size:1.2em">'+esc(t('askResendB'))+'</p>'}
+function showBringOver(){applyLang();show('bring');$('bringIn').value='';$('bringGo').onclick=async()=>{const raw=($('bringIn').value||'').trim();
+  let data=await decodePackAny(raw);if(!data){const ex=await extractPack(raw.startsWith('http')?raw:PUBLIC_BASE+'?'+raw);data=ex.data;if(data&&ex.id&&data.r&&!data.r.id)data.r.id=ex.id}
+  if(!data||!data.r){alert(t('bringHelp'));return}
+  importSetup(data,data.r.id);home();if(canRun())start(data.r.id)}}
+function showHSAfterSave(r){if(!r)return home();if(NATIVE||isStandalone())return home();OB_R=r;wiz={page:'hs',single:true};show('ob');renderOb()}
+function renderHS(B,r){const dev=setting('device',wiz.device||(IOS_UA?'ios':'android'));setHeadFor(r);
+ // Keep child=1(+pack) in the URL so iOS Add-to-Home-Screen pins child mode into standalone storage
+ const pinChild=!!(isChildMode()||wiz.child||wiz.share||/[?&](child|share)=1/.test(location.search));
+ if(!NATIVE&&!(pinChild&&pinUrlKeep(r)))history.replaceState(null,'',pinChild?childPinUrl(r):launchUrl(r));
+ let body='';
+ if(PLATFORM==='android')body=`<p>${esc(t('hsNativeA',{r:r.name}))}</p><button class="big" id="pinBtn">📲 ${esc(t('pin'))}</button>`;
+ else if(PLATFORM==='ios')body=`<p>${esc(t('hsNativeI',{r:r.name}))}</p><code id="lnk">digimaa://run?r=${r.id}</code><button id="cpBtn">${esc(t('copyLink'))}</button>`;
+ else if(isStandalone())body=`<p class="muted">${esc(t('hsAlready'))}</p>`;
+ else if(IOS_UA){
+  body=`<p class="muted small">${esc(t('hsCheckUrl'))}</p>`;
+  if(isIOSSafari())body+=`<div class="hsGuide"><p class="hsLead">${esc(t('hsIOSTitle',{r:r.name}))}</p>
+   <ol class="hsSteps"><li><div class="hsIcon share" aria-hidden="true"><svg viewBox="0 0 24 24" width="36" height="36"><path fill="#4f46e5" d="M12 3l4 4h-3v8h-2V7H8l4-4zm-7 14h14v2H5v-2z"/></svg></div><div>${esc(t('hsIOS1'))}</div></li>
+   <li><div class="hsIcon">＋⬜</div><div>${esc(t('hsIOS2'))}</div></li>
+   <li><div class="hsIcon">✓</div><div>${esc(t('hsIOS3'))}</div></li></ol>
+   <div class="hsArrow" aria-hidden="true"><span>${esc(t('hsIOSShare'))}</span><div class="hsShareBtn">□↑</div></div></div>`;
+  else body+=`<p>${esc(t('hsIOSOther'))}</p><div class="hsGuide"><ol class="hsSteps"><li><div class="hsIcon share">□↑</div><div>${esc(t('hsIOS1'))}</div></li><li><div class="hsIcon">＋⬜</div><div>${esc(t('hsIOS2'))}</div></li><li><div class="hsIcon">✓</div><div>${esc(t('hsIOS3'))}</div></li></ol></div>`;
+  body+=`<button class="big" id="copyCodeBtn">📋 ${esc(t('copyCode'))}</button>`}
+ else{
+  if(deferredPrompt)body=`<p>${esc(t('homeTitle',{r:r.name}))}</p><button class="big" id="installBtn">📲 ${esc(t('hsAdd'))}</button>`;
+  else body=`<p>${esc(t('hsAndroidGuide',{r:r.name}))}</p>`;
+  body+=`<button id="copyCodeBtn">📋 ${esc(t('copyCode'))}</button>`}
+ B.innerHTML=`<div class="q">${esc(t('homeTitle',{r:r.name}))}</div><div class="bigicon" style="background:${r.color}">${r.emoji}</div><h3 style="text-align:center">${esc(r.name)}</h3>${body}
+  ${(!NATIVE&&!isStandalone())?`<button class="ghost" id="notNow">${esc(t('later'))}</button>`:''}
+  <button class="big" id="openR">${esc(t('openR'))}</button>`+(isChildMode()?'':`<button id="sendChildHS">📤 ${esc(t('sendChild'))}</button>`)+(setting('mode','touch')==='voice'?`<p class="muted">${esc(dev==='ios'?t('speechIOS'):t('speechAndroid'))}</p>`:'');
+ // v1.2.15: a link with several routines shows all of them here (and Open routine shows exactly these)
+ if(wiz.child||wiz.share||isChildMode()){const L2=sharedList();if(L2.length>1){const h=B.querySelector('h3'),box=document.createElement('div');box.className='shareList';
+  const p=document.createElement('p');p.className='muted';p.textContent=t('shareList')+':';box.appendChild(p);
+  L2.forEach(x=>{const d=document.createElement('div');d.className='shareItem';d.style.background=x.color||'#4f46e5';d.textContent=(x.emoji||'⭐')+' '+(x.name||'');box.appendChild(d)});
+  if(h)h.after(box)}}
+ if($('pinBtn')){if(!NP('RoutineShortcuts'))$('pinBtn').remove();else $('pinBtn').onclick=()=>NP('RoutineShortcuts').pin({id:r.id,label:r.name,emoji:r.emoji,color:r.color}).catch(e=>alert(e.message||e))}
+ if($('cpBtn'))$('cpBtn').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText($('lnk').textContent);$('cpBtn').textContent=t('copied')};
+ if($('installBtn'))$('installBtn').onclick=async()=>{if(!deferredPrompt)return;deferredPrompt.prompt();try{await deferredPrompt.userChoice}catch(e){}deferredPrompt=null;$('installBtn').hidden=true};
+ if($('copyCodeBtn'))$('copyCodeBtn').onclick=copyRoutineCode;
+ if($('notNow'))$('notNow').onclick=()=>{wiz={};home()};
+ if($('sendChildHS'))$('sendChildHS').onclick=()=>sendToChild(r);
+ $('openR').onclick=()=>{if(!canRun())return show('paywall');if(isChildMode())return childHome();start(r.id,'ob')}}
+// ---------- launching straight into a routine ----------
+async function routeLaunch(url){const{id,data,share,child}=await extractPack(url);
+ try{const dq=new URL(url,location.origin).searchParams.get('d');const pid=id||(data&&data.r&&data.r.id);if(dq&&pid&&data&&data.r&&dq.length<4000)LS.set('pin_'+pid,dq)}catch(e){}
+ // Standalone child icon whose link carried nothing usable → friendly message, never paste
+ if((child||share)&&!(data&&data.r)&&!Object.keys(allR()).length&&(NATIVE||isStandalone())){enableChildMode();showAskResend();return true}
+ // child=1 alone (e.g. truncated pin) still forces child mode in THIS storage profile
+ if(child||share){LS.set('seenShare',true);enableChildMode()}
+ if(!id&&!(data&&data.r)){if(child&&isChildMode()){childHome();return true}return false}
+ const rid=id||(data&&data.r&&data.r.id);const empty=!Object.keys(allR()).length;
+ let imported=false;
+ const wantChild=!!(share||child);
+ if(data&&data.r){
+  if(share||child){ // parent→child / packed link: always import (ask if something different already exists)
+   const ex=allR()[rid];const different=ex&&JSON.stringify(ex.steps)!==JSON.stringify((data.r.steps||[]));
+   if(ex&&different&&!confirm(t('loadFromParent'))){if(wantChild){enableChildMode();if(ex){ex.fromShare=true;const R=allR();R[rid]=ex;saveR(R)}}}
+   else imported=!!importSetup(data,rid,wantChild);
+  }else if(empty||!allR()[rid])imported=!!importSetup(data,rid,false)}
+ if(wantChild)enableChildMode();
+ const r=allR()[rid];if(!r)return false;
+ if(imported||share)try{sessionStorage.setItem('dmShareImport',rid)}catch(e){}
+ if(!canRun()){show('paywall');return true}
+ // Shared / packed open in browser → Add to Home Screen guide (child-safe: no Send / editor)
+ if(!NATIVE&&!isStandalone()&&(share||imported||!!data||child)){OB_R=r;wiz={page:'hs',single:true,child:true,share:!!(share||child)};show('ob');renderOb();return true}
+ // Standalone / native: child mode → kid home; parent pin → start
+ if(NATIVE||isStandalone()){if(isChildMode()){childHome();return true}start(rid);return true}
+ if(isChildMode()){childHome();return true}
+ setHeadFor(r);$('lIcon').style.background=r.color;$('lIcon').textContent=r.emoji;$('lName').textContent=r.name;$('lStart').onclick=()=>start(rid);show('launch');return true}
+// ---------- weather (optional, city typed by a parent; no GPS / location permission anywhere, v1.2.14) ----------
+// The parent types a city once. Open-Meteo geocoding turns the NAME into the city's coordinates + country; the forecast then uses
+// those city coordinates. Nothing about the device's location is read or sent. Decisions are made in °C; °F only for speaking.
+const F_COUNTRIES=['US','PR','GU','VI','AS','MP','UM','LR','BS','BZ','KY','PW','FM','MH'];
+let TEMP_C=null;
+function regionFromDevice(){for(const l of [...(navigator.languages||[]),navigator.language,Intl.DateTimeFormat().resolvedOptions().locale]){try{const r=new Intl.Locale(l).maximize().region;if(r&&/^[A-Z]{2}$/.test(r))return r}catch(e){}}return null}
+function useF(){const o=setting('tempUnit','auto');if(o==='F')return true;if(o==='C')return false;const ci=setting('city',null);const c=(ci&&ci.cc)||setting('country',null)||regionFromDevice();return F_COUNTRIES.includes(c)}
+function timeoutFetch(url,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(url,{signal:c.signal,credentials:'omit',referrerPolicy:'no-referrer'}).finally(()=>clearTimeout(t))}
+const okCity=c=>c&&typeof c.name==='string'&&isFinite(c.lat)&&isFinite(c.lon)&&Math.abs(c.lat)<=90&&Math.abs(c.lon)<=180;
+function cityPack(){const c=setting('city',null);return okCity(c)?{n:c.name,a:c.lat,o:c.lon,c:c.cc||''}:null}
+function cityUnpack(p){const c=p&&{name:String(p.n||p.name||'').slice(0,80),label:String(p.n||p.name||'').slice(0,80),lat:+(p.a??p.lat),lon:+(p.o??p.lon),cc:/^[A-Z]{2}$/.test(p.c||p.cc||'')?(p.c||p.cc):''};return okCity(c)?c:null}
+async function findCity(name){const q=String(name||'').trim().slice(0,80);if(q.length<2)return null;
+ const d=await (await timeoutFetch('https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&language='+encodeURIComponent(L)+'&name='+encodeURIComponent(q),6000)).json();
+ const r=d&&d.results&&d.results[0];if(!r)return null;
+ const c={name:q,label:[r.name,r.admin1,r.country].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(', '),lat:Math.round(r.latitude*100)/100,lon:Math.round(r.longitude*100)/100,cc:/^[A-Z]{2}$/.test(r.country_code||'')?r.country_code:''};
+ return okCity(c)?c:null}
+function renderCity(msg){const c=setting('city',null),inp=$('city'),info=$('cityInfo');if(!inp||!info)return;if(document.activeElement!==inp)inp.value=okCity(c)?c.name:'';
+ info.textContent=msg||(okCity(c)?t('cityFound',{c:c.label||c.name}):t('cityHelp'))}
+async function setCity(v){v=String(v||'').trim();if(!v){LS.set('city',null);TEMP_C=null;WX=null;renderCity();queueSyncUrl();return}
+ renderCity('…');let c=null;try{c=await findCity(v)}catch(e){return renderCity(t('cityErr'))}
+ if(!c)return renderCity(t('cityNone'));LS.set('city',c);if(c.cc)LS.set('country',c.cc);TEMP_C=null;WX=null;renderCity();queueSyncUrl();getWeather()}
+// Forecast for the parent's city (cached 1 h). Cold → jacket, rain → raincoat/umbrella, hot → light clothes, sunscreen, water.
+let WX=null; // {at,key,t,tmax,rain}
+const RAIN_CODES=[51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99];
+function parseWx(d){const c=d&&d.current,y=d&&d.daily;if(!c||typeof c.temperature_2m!=='number')return null;
+ const pp=y&&y.precipitation_probability_max&&y.precipitation_probability_max[0],tm=y&&y.temperature_2m_max&&y.temperature_2m_max[0];
+ return {t:c.temperature_2m,tmax:typeof tm==='number'?tm:c.temperature_2m,rain:(typeof pp==='number'&&pp>=50)||(+c.precipitation>0.1)||RAIN_CODES.includes(+c.weather_code)}}
+function getWeather(){const c=setting('city',null);if(!setting('weather',true)||!okCity(c)){WX=null;TEMP_C=null;return Promise.resolve(null)}
+ const key=(+c.lat).toFixed(2)+','+(+c.lon).toFixed(2);if(WX&&WX.key===key&&Date.now()-WX.at<36e5)return Promise.resolve(WX);
+ return timeoutFetch(`https://api.open-meteo.com/v1/forecast?latitude=${(+c.lat).toFixed(2)}&longitude=${(+c.lon).toFixed(2)}&current=temperature_2m,precipitation,weather_code&daily=temperature_2m_max,precipitation_probability_max&forecast_days=1&timezone=auto`,6000)
+  .then(r=>r.json()).then(d=>{const w=parseWx(d);if(w){WX=Object.assign(w,{at:Date.now(),key});TEMP_C=w.t}return WX}).catch(()=>null)}
+// ---------- runner ----------
+let R=null,RS=null,steps=[],i=0,active=false,paused=false,voice=false,tm=[],check,run=0;
+function weatherText(){const w=WX;if(!w||!RS)return '';const deg=c=>Math.round(useF()?c*9/5+32:c),parts=[];
+ if(w.t<10)parts.push(RS.wCold.replace('{t}',deg(w.t)));else if(w.t<18.3)parts.push(RS.wMild.replace('{t}',deg(w.t)));else if(w.tmax>=28)parts.push(RS.wHot.replace('{t}',deg(w.tmax)));
+ if(w.rain)parts.push(RS.wRain);return parts.join(' ')} // cold < 10 °C (50 °F), light jacket < 18.3 °C (65 °F), hot ≥ 28 °C (82 °F)
+const warm=()=>!weatherText(); // nothing to remind (no city, lookup failed, or pleasant and dry) → the weather step is skipped quietly
+const T=x=>typeof x==='string'?x:x.weather?weatherText():x.text;
+const later=(ms,f)=>{const r=run;tm.push(setTimeout(()=>{if(active&&!paused&&r===run)f()},ms))};
+const clr=()=>{tm.forEach(clearTimeout);tm=[];clearTimeout(check);if(typeof Chime!=='undefined')Chime.stop()};
+// Shower reminders keep the microphone listening like every other step so iPhone stays at the same (louder) volume level;
+// anything heard in the shower is ignored by heard()/userDone(), so Done still can't be triggered there (v1.2.10)
+async function shSay(x){const my=run;if(voice)await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.speak(x);if(voice&&active&&!paused&&my===run)Speech.listen()}
+async function say(x,o,autoListen=true){const my=run;if(voice)await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.speak(x,o);if(autoListen&&voice&&active&&!paused&&!greetingPhase&&my===run)Speech.listen()}
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+
+// Local-time greeting: morning <12, afternoon <17, evening otherwise. Falls back to greetHi / en.
+function dayPart(){const h=new Date().getHours();return h<12?'M':h<17?'A':'E'}
+function routineGreeting(r,nm){const RS=SL(r.lang||L),EN=I18N.en,n=nm?', '+nm:'',p=dayPart();
+ if(r.calm){const tod=RS['tod'+p]||RS.todHi||EN['tod'+p]||EN.todHi||'Hi';
+  return (RS.greetB||EN.greetB||'Hi{n}!').replace(/\{tod\}/g,tod).replace(/\{n\}/g,n)}
+ const k={M:'greetM',A:'greetA',E:'greetE'}[p];
+ return (RS[k]||RS.greetHi||EN[k]||EN.greetHi||EN.greetM||'Hi{n}!').replace(/\{n\}/g,n)}
+
+let greetingPhase=false,runFrom='home'; // greetingPhase = Screen 1 before step 1; runFrom = screen that opened the routine
+function exitRunBack(){finished=false;finishUI(false);setPausedUI(false);active=false;paused=false;greetingPhase=false;run++;clr();Speech.stopSpeaking();Speech.pauseListening();releaseWake();scrubSendButtons();
+ if(runFrom==='ob'&&wiz&&wiz.page){show('ob');renderOb();return}
+ if(isChildMode()||runFrom==='childHome'){childHome();return}
+ home()}
+async function showGreeting(autoAdv){clr();greetingPhase=true;i=0;paused=false;finished=false;finishUI(false);setPausedUI(false);run++;$('status').textContent='';$('bar').style.width='0%';
+ const nm=kidName(R.kid||activeKid());
+ const greet=routineGreeting(R,nm)||(RS.greetHi||I18N.en.greetHi||'Hi!').replace(/\{n\}/g,nm?', '+nm:'');
+ $('step').textContent=greet;
+ const my=run,go=()=>{if(active&&!paused&&run===my&&i===0&&greetingPhase){greetingPhase=false;step(RS.first)}};
+ if(autoAdv)later(Math.min(16000,6000+greet.length*90),go);
+ try{await Speech.ready()}catch(e){}
+ if(!(active&&run===my&&greetingPhase))return;
+ try{await say(greet,null,false)}catch(e){}
+ if(autoAdv&&active&&!paused&&run===my&&greetingPhase)later(350,go)}
+async function start(id,from){const r=allR()[id];if(!r)return home();
+ runFrom=from||(!$('ob').hidden?'ob':!$('childHome').hidden?'childHome':'home');
+ R=r;RS=SL(r.lang||L);Speech.lang=RS.tts;voice=setting('mode','touch')==='voice';
+ document.documentElement.dir=RS.rtl?'rtl':'ltr';Speech.unlock();if(typeof Chime!=='undefined')Chime.unlock();getWeather();show('run');$('rname').textContent=r.emoji+' '+r.name;$('status').textContent='';
+ ['done','back','repeat','pause','stop'].forEach(k=>document.querySelectorAll(`#run [data-t=${k}]`).forEach(e=>e.textContent=RS[k]));
+ if(voice){const ok=await Speech.micAvailable();if(!ok){voice=false;$('status').textContent=RS.micNo}}
+ const d=new Date().getDay();Speech.onHeard=heard;
+ // Drop empty/day-filtered steps so index 0 is always a real cue
+ steps=(r.steps||[]).filter(x=>!(x&&x.days&&x.days.length&&!x.days.includes(d))&&!(x&&x.weather&&!setting('weather',true)))
+  .map(x=>typeof x==='string'?{text:x}:x).filter(x=>x&&(x.weather||String(x.text||'').trim()));
+ steps=prepShower(steps);shPos=null;adaptRK='u:'+String(r.kid||activeKid()||'')+'|r:'+String(r.id);if(typeof Adapt!=='undefined'){Adapt.abandon();Adapt.resume()}
+ if(!steps.length){$('step').textContent='…';active=false;return home()}
+ active=true;keepAwake();await showGreeting(true)}
+// "Out the door by": gentle pace cues. Behind = less than ~1.5 min per remaining step (or past the time).
+function pace(){if(!R.doneBy)return '';const [h,m]=R.doneBy.split(':').map(Number),d=new Date();d.setHours(h,m,0,0);const left=Math.round((d-Date.now())/6e4),rem=steps.length-i;
+ if(left<-60||left>240)return '';if(left<=0||left<rem*1.5){if(i-(R._lastBehind??-9)>=2){R._lastBehind=i;return ' '+RS.behind}return ''}
+ if(i%3===0)return ' '+RS.minsLeft.replace('{m}',left);return ''}
+function bar(){$('bar').style.width=(i/steps.length*100)+'%'}
+// ---------- Shower safety (all users, all routines) ----------
+// The phone stays OUTSIDE the shower. Steps inside the shower are timed, repeated, loud spoken reminders:
+// no "Press done" / "Say done" while in the shower, Done/voice "done" is ignored there, and the step never jumps
+// to drying early. A single all-in-one shower step is expanded into timed soap → rinse → face → water-off reminders
+// (at least SH_MIN seconds). Done comes back only on the "step out of the shower" step, once the user is out.
+const SHOWER_RE=/shower|ducha|douche|dusch|chuveiro|doccia|शावर|नहा|स्नान|ஷவர|குளி|షవర్|స్నాన|ಶವರ್|ಸ್ನಾನ|ഷവ|കുളി|淋浴|洗澡|シャワー|샤워|الدش|استحم|душ/i;
+const SH_CONT_RE=/\b(soap|rinse|shampoo|conditioner|scrub|wash (your |my )?(hair|body|face)|turn (off )?the water|turn off the (water|shower))\b/i;
+const SH_OUT_RE=/\b(get|step|come|climb) out\b/i;
+const SH_MIN=450,SH_GAP=30,SH_OUT_GAP=60;
+const SH_EN={shSoap:"Put soap all over your body.",shRinse:"Rinse off all the soap.",shFace:"Wash your face.",shOff:"Turn the water all the way off.",shOut:"Step out of the shower carefully.",shNote:"🚿 Leave the phone outside the shower. Shower steps are timed; Done comes back when you are out."};
+const shT=k=>(RS&&RS[k])||SH_EN[k];
+function prepShower(list){const out=[];let inBlock=false;
+ for(let k=0;k<list.length;k++){const x=list[k],tx=String((x&&x.text)||'');
+  const isSh=!!(x&&!x.weather&&(x.shower===true||(SHOWER_RE.test(tx)&&!SH_OUT_RE.test(tx))||(inBlock&&SH_CONT_RE.test(tx))));
+  if(isSh){out.push(Object.assign({},x,{_sh:true}));inBlock=true;continue}
+  if(inBlock){inBlock=false;
+   // Close the block with the Done step "out of the shower" (reuse the user's own "get out" step if it is next)
+   if(x&&!x.weather&&SH_OUT_RE.test(tx)){out.push(Object.assign({},x,{_shExit:true,auto:false,wait:0}));continue}
+   out.push({text:shT('shOut'),_shExit:true})}
+  out.push(x)}
+ if(inBlock)out.push({text:shT('shOut'),_shExit:true});
+ // Expand a lone all-in-one shower step into timed phases
+ for(let k=0;k<out.length;k++){const x=out[k];if(!x._sh)continue;const alone=!(out[k-1]&&out[k-1]._sh)&&!(out[k+1]&&out[k+1]._sh);
+  if(alone){const tot=Math.max(+x.wait||0,SH_MIN),w=[45,180,120,60,45],sum=w.reduce((a,b)=>a+b,0);
+   x._phases=[[T(x),w[0]],[shT('shSoap'),w[1]],[shT('shRinse'),w[2]],[shT('shFace'),w[3]],[shT('shOff'),w[4]]].map(([t,d])=>[t,Math.round(d*tot/sum)])}
+  else x._phases=[[T(x),Math.max(+x.wait||0,90)]]}
+ return out}
+let shPos=null,shTok=0; // {i,ph} so Pause/Repeat resume the same shower phase instead of skipping ahead
+function doneUI(x){const b=$('doneBtn');if(!b)return;const off=!!(x&&x._sh);b.disabled=off;b.style.opacity=off?'.35':'';
+ if(off)$('status').textContent=shT('shNote');else if($('status').textContent===shT('shNote'))$('status').textContent=''}
+function runShower(me,r,intro){const x=steps[me],P=x._phases,tok=++shTok,live=()=>i===me&&r===run&&tok===shTok;if(!shPos||shPos.i!==me)shPos={i:me,ph:0};
+ const phase=async(first)=>{if(!live())return;const ph=shPos.ph;if(ph>=P.length){shPos=null;return next()}
+  const [txt,dur]=P[ph];let left=dur;
+  await shSay((first&&intro?intro+' ':'')+txt);if(!live())return; // never append Press done / Say done here
+  const tick=()=>{if(!live())return;const g=Math.min(SH_GAP,left);left-=g;
+   later(g*1000,async()=>{if(!live())return;if(left<=0){shPos.ph++;return phase(false)}await shSay(txt);if(live())tick()})};tick()};
+ phase(true)}
+function shExitLoop(me,r){const x=steps[me],tok=++shTok,live=()=>i===me&&r===run&&tok===shTok,again=()=>later(SH_OUT_GAP*1000,async()=>{if(!live())return;await say(stepPrompt(T(x)));if(live())again()});again()}
+function userDone(){if(finished)return;if(active&&paused){Speech.speak(pausedMsg());const bn=$('pausedBanner');if(bn){bn.classList.remove('pulse');void bn.offsetWidth;bn.classList.add('pulse')}return}
+ if(active&&!paused&&!greetingPhase&&steps[i]&&steps[i]._sh)return; // no Done inside the shower
+ $('status').textContent='';if(voice)Speech.pauseListening();
+ if(typeof Adapt!=='undefined'){if(active&&!paused&&!greetingPhase&&adaptable(steps[i]))Adapt.done();else if(!paused)Adapt.abandon()}
+ next()}
+// ---------- Adaptive reminder timing (adapt.js, v1.2.7) ----------
+// Learns per child + routine id + step from the time between a step appearing and the existing Done (touch or voice),
+// and gently stretches/compresses that step's "Still on…" reminder interval (0.4×–2.5× of the parent's setting).
+// No new buttons, words unchanged, never skips or completes a step. Shower steps and the shower exit are excluded.
+let adaptRK='';
+function adaptable(x){return !!(x&&!x._sh&&!x._shExit)}
+function adaptKey(){return Adapt.stepKey(steps,i,y=>y&&y.weather?'__weather__':String((y&&y.text)||''))}
+function adaptStart(x){if(typeof Adapt==='undefined')return;if(adaptable(x))Adapt.start(adaptRK,adaptKey(),(+setting('checkin',120))*1000);else Adapt.abandon()}
+function checkMs(){const base=(+setting('checkin',120))*1000;if(!base||typeof Adapt==='undefined'||!adaptable(steps[i]))return base;return Adapt.interval(adaptRK,adaptKey(),base)}
+// ---------- Attention chime + name, and time-up reminders ("nag mode", v1.2.12) ----------
+// Every spoken reminder starts with a short chime, then the child's name (if set). A step's time limit can either move on by
+// itself (as before) or "Remind until Done": when time is up, reminders repeat until Done (touch or voice) — Done stops them at once.
+// Reminders are deliberately unpredictable so they don't fade into background noise: random sound, volume, 10–20 s gaps,
+// and non-repeating wording, in one steady default voice. Shower steps never use any of this (timed shower reminders stay as they are).
+const Chime={a:null,urls:{},last:'',
+ // Tiny generated WAVs (no downloads). Volume is baked into the samples because iPhone ignores <audio>.volume.
+ SOUNDS:{
+  soft:[1.1,t=>Chime.notes(t,[880,1175])],
+  strong:[1.4,t=>Chime.notes(t,[784,988,1319])],
+  bell:[1.6,t=>[1,2.76,5.4].reduce((x,m,j)=>x+Math.sin(2*Math.PI*660*m*t)*Math.exp(-t*(2+j*2))/(j+1),0)],
+  whistle:[0.9,t=>Math.sin(2*Math.PI*(1200*t+900*t*t*2))*Math.min(1,t*20)*Math.max(0,1-t/0.9)],
+  drum:[0.8,t=>[0,0.2].reduce((x,s0)=>x+(t>=s0?Math.sin(2*Math.PI*(110-40*(t-s0))*(t-s0))*Math.exp(-(t-s0)*9):0),0)*1.6],
+  ding:[1.0,t=>[0,0.18,0.36].reduce((x,s0)=>x+(t>=s0?Math.sin(2*Math.PI*1568*(t-s0))*Math.exp(-(t-s0)*7):0),0)],
+  boing:[0.9,t=>Math.sin(2*Math.PI*(300+120*Math.sin(t*28))*t)*Math.exp(-t*3)]},
+ notes(t,f){return f.reduce((x,hz,j)=>{const s0=j*0.28;if(t<s0)return x;const d=t-s0;return x+Math.sin(2*Math.PI*hz*d)*Math.exp(-d*4)*(d<0.01?d/0.01:1)},0)},
+ wav(kind,vol){const [len,fn]=this.SOUNDS[kind],sr=22050,n=Math.floor(sr*len),b=new ArrayBuffer(44+n*2),v=new DataView(b);
+  const w=(o,t)=>{for(let k=0;k<t.length;k++)v.setUint8(o+k,t.charCodeAt(k))};
+  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+  for(let k=0;k<n;k++)v.setInt16(44+k*2,Math.max(-1,Math.min(1,fn(k/sr)*0.45*vol))*32767,true);
+  return URL.createObjectURL(new Blob([b],{type:'audio/wav'}))},
+ url(kind,vol){const q=Math.round(Math.max(.2,Math.min(1,vol))*20)/20,key=kind+'@'+q;return this.urls[key]||(this.urls[key]=this.wav(kind,q))},
+ el(){if(!this.a){this.a=new Audio();this.a.preload='auto'}return this.a},
+ // One <audio> element, unlocked on the Start tap, then re-used for every sound (follows the media volume like the voice)
+ unlock(){try{const a=this.el();a.src=this.url('soft',.2);a.muted=true;const p=a.play();p&&p.then(()=>{a.pause();a.currentTime=0;a.muted=false}).catch(()=>{a.muted=false})}catch(e){}},
+ play(kind,vol){try{const a=this.el();a.muted=false;a.src=this.url(kind,vol==null?1:vol);const p=a.play();p&&p.catch(()=>{})}catch(e){}},
+ stop(){try{if(this.a)this.a.pause()}catch(e){}},
+ // Nag mode: a different sound than last time, at a random volume (35–100%)
+ random(){const ks=['soft','strong','bell','whistle','drum','ding','boing'].filter(k=>k!==this.last);const k=ks[Math.floor(Math.random()*ks.length)];this.last=k;
+  this.play(k,.35+Math.random()*.65);return k}};
+const nagLang=()=>String((RS&&RS.tts)||'en').slice(0,2).toLowerCase();
+const NS=k=>(RS&&RS[k]!=null)?RS[k]:(typeof I18N!=='undefined'&&I18N.en[k]!=null?I18N.en[k]:null);
+function nagWho(){try{return String(kidName((R&&R.kid)||activeKid())||'').trim()}catch(e){return''}}
+// "Name, reminder" — first letter lower-cased only where the language allows it (never German nouns, never English "I")
+function withName(m){const n=nagWho();if(!n)return m;const lc=nagLang();
+ if(/^(en|es|fr|pt|it|ru)$/.test(lc)&&!(lc==='en'&&/^I\b/.test(m)))m=m.replace(/^([¡¿"«“]*)(\p{Lu})(?!\p{Lu})/u,(a,p,c)=>p+c.toLowerCase());
+ return String(NS('nagName')||'{n}, {m}').split('{n}').join(n).split('{m}').join(m)}
+function nagFill(p,x){const s=String(T(x)||'').trim().replace(/[\s.!?。！？।…]+$/u,''),d=voice?RS.sayDone:RS.pressDone;
+ return String(p).split('{s}').join(s).split('{w}').join(s.charAt(0).toLowerCase()+s.slice(1)).split('{d}').join(d||'').replace(/\s+/g,' ').trim()}
+// Chime first, then (1.1 s later, only if still on the same step) the name + reminder. Cleared by Done/Back/Pause/Stop.
+function nudge(text,kind){const me=i,r=run;try{if(kind==='nag')Chime.random();else Chime.play('soft',R&&R.calm?.6:.85)}catch(e){}
+ later(1100,()=>{if(i===me&&r===run)say(withName(text))})}
+const nagOn=x=>!!(x&&typeof x==='object'&&+x.wait>0&&x.nag&&!x._sh&&!x._shExit);
+const NAG_GAP=[10000,20000];
+function startNag(me,r){clearTimeout(check);const x=steps[me];let lastJ=-1;
+ const over=()=>{if(i!==me||r!==run||!active)return;
+  const V=NS('nNag')||[];let j=0;do{j=Math.floor(Math.random()*V.length)}while(V.length>1&&j===lastJ);lastJ=j;
+  nudge(nagFill(V[j],x),'nag');
+  later(NAG_GAP[0]+Math.floor(Math.random()*(NAG_GAP[1]-NAG_GAP[0]+1)),over)};
+ over()}
+async function step(intro){clr();run++;greetingPhase=false;if(i<steps.length&&steps[i].weather&&warm())steps.splice(i,1);if(i>=steps.length)return finish();
+ const x=steps[i],me=i,r=run,txt=T(x)||'…',ad=typeof x==='object'&&x.auto===true&&!nagOn(x);$('step').textContent=txt;$('status').textContent='';bar();doneUI(x);adaptStart(x);
+ if(x._sh)return runShower(me,r,intro);
+ await say((intro?intro+' ':'')+(ad?txt:stepPrompt(txt)));if(i!==me||r!==run||!active||paused)return;
+ if(x._shExit)return shExitLoop(me,r);
+ if(nagOn(x))later(x.wait*1000,()=>{if(i===me&&r===run&&active&&!paused)startNag(me,r)}); // time is up → remind until Done (v1.2.12)
+ else if(typeof x==='object'&&x.wait>0&&x.auto)later(x.wait*1000,()=>{if(i===me&&r===run&&active&&!paused)next()});arm()}
+// v1.2.15: clearer step wording. Voice: "Clear your desk, and once you are done, say 'I am done'." Touch: "…, and then press Done."
+function stepPrompt(s){s=String(s||'').trim().replace(/[\s.!?。！？।…]+$/u,'');const tpl=voice?RS.vStep:RS.tStep;
+ if(!tpl)return s+'. '+(voice?RS.sayDone:RS.pressDone);
+ return tpl.split('{s}').join(s).split('{b}').join(RS.done||'Done')}
+function arm(){clearTimeout(check);const ms=checkMs();if(!ms)return;check=setTimeout(()=>{if(active&&!paused&&i<steps.length){nudge(RS.still.replace('{s}',T(steps[i]))+' '+(voice?RS.sayDone:RS.pressDone));arm()}},ms)}
+function next(){if(!active||paused)return;clr();
+ // During greeting, Done means "start step 1" — do not increment past it (was skipping first step)
+ if(greetingPhase){greetingPhase=false;i=0;return step(RS.first)}
+ i++;if(i>=steps.length)return finish();
+ const pm=setting('praise','every'),give=pm==='every'||(pm==='some'&&i%3===0);const p=give?pick(R.calm?RS.calm:RS.praise):'';
+ step((p+(i===steps.length-1&&pm!=='end'?' '+RS.last:'')+pace()).trim())}
+async function finish(){clr();$('bar').style.width='100%';$('step').textContent=R.calm?'🌙':'🎉';active=false;finished=true;finishUI(true);await Speech.pauseListening();await Speech.speak(R.calm?RS.night:RS.finish);releaseWake()}
+async function stop(){if(typeof Adapt!=='undefined')Adapt.abandon();active=false;run++;clr();await Speech.pauseListening();Speech.stopSpeaking();await Speech.speak(RS.stopped);releaseWake();scrubSendButtons();home()}
+// v1.2.15: "I am not done" must never count as done. A "not / not yet" word anywhere wins; otherwise a done phrase must be heard.
+const reEsc=s=>s.replace(/[.*+?^$()|[\]\\{}]/g,'\\$&');
+function normHeard(x){return ' '+String(x||'').toLowerCase().replace(/[’‘´]/g,"'").replace(/[.,!?¿¡;:"“”«»„。！？、，]/g,' ').replace(/\s+/g,' ').trim()+' '}
+function hasPhrase(x,p,inword){p=String(p||'').toLowerCase().replace(/[’‘´]/g,"'").trim();if(!p)return false;
+ if(inword&&/[^\x00-\x7f]/.test(p))return x.includes(p);
+ return new RegExp('(?:^|[^\\p{L}\\p{M}\\p{N}\'])'+reEsc(p)+(/'$/.test(p)?'':'(?=$|[^\\p{L}\\p{M}\\p{N}])'),'u').test(x)}
+// v1.2.16: reject transcripts that are DigiMaa's own spoken prompt / praise / step text (speaker echo)
+function isPromptEcho(raw,rs){rs=rs||RS||I18N.en;const x=normHeard(raw),tr=x.trim();if(!tr)return false;
+ // Common English prompt echo fragments
+ const enEcho=['once you are done','when you are done','say i am done','say done','press done','tap resume','routine is paused',"here's your first step",'heres your first step','are you sure you want to stop'];
+ if(enEcho.some(p=>x.includes(' '+p+' ')))return true;
+ // Localized prompt / praise fragments
+ const frags=[];
+ ['sayDone','pressDone','first','last'].forEach(k=>{if(rs[k])frags.push(rs[k])});
+ (rs.praise||[]).forEach(p=>frags.push(p));(rs.calm||[]).forEach(p=>frags.push(p));
+ if(rs.vStep){const tail=String(rs.vStep).replace(/\{s\}/g,'').trim();if(tail)frags.push(tail)}
+ if(frags.some(f=>{const nf=normHeard(f).trim();return nf.length>=6&&x.includes(' '+nf+' ')}))return true;
+ // Compare against last spoken TTS text or current step text
+ const last=normHeard(Speech._lastText||'').trim();
+ if(tr.length>=12&&last&&(last.includes(tr)||tr.includes(last)))return true;
+ const cur=(typeof steps!=='undefined'&&steps[i])?normHeard(T(steps[i])||'').trim():'';
+ if(cur.length>=8&&x.includes(' '+cur+' '))return true;
+ return false}
+function saidDone(raw,rs){rs=rs||RS||I18N.en;const lc=String(rs.tts||'en').slice(0,2).toLowerCase(),inw=typeof NEG_INWORD!=='undefined'&&!!NEG_INWORD[lc],x=normHeard(raw),tr=x.trim();
+ if(!tr||isPromptEcho(raw,rs))return false;
+ const neg=(typeof NEG_ALL!=='undefined'?NEG_ALL:[]).concat((typeof NEG!=='undefined'&&NEG[lc])||[]);
+ if(neg.some(p=>hasPhrase(x,p,inw)))return false;
+ const exact=(typeof DW_EXACT!=='undefined'&&DW_EXACT[lc])||[];
+ if(exact.some(p=>tr===normHeard(p).trim()))return true;
+ const phrases=(typeof DW_PHRASE!=='undefined'&&DW_PHRASE[lc])||(rs.dw||[]);
+ const words=tr.split(' ').filter(Boolean);
+ return phrases.some(p=>{const np=normHeard(p).trim();if(!np)return false;
+  if(tr===np)return true;
+  if(!hasPhrase(x,np,inw))return false;
+  if(/^(zh|ja)$/.test(lc))return tr.length<=np.length+5;
+  const pw=np.split(' ').filter(Boolean).length;
+  return words.length<=pw+2})}
+function heard(x,gen){x=(x||'').trim();if(!active||paused||greetingPhase)return;
+ if(Speech._speaking||Date.now()<Speech._cooldownUntil)return;
+ if(gen!=null&&gen!==Speech._gen)return;
+ if(steps[i]&&steps[i]._sh)return;
+ if(isPromptEcho(x))return;
+ $('status').textContent='🎤 '+x;if(saidDone(x))userDone()}
+$('doneBtn').onclick=()=>userDone();
+// v1.2.15: completion screen (Completed + Home, Back/Repeat work), clear paused state, and "Are you sure?" before Stop
+let finished=false;
+const pausedMsg=()=>String(RS.pausedSay||'').split('{r}').join(RS.resume||'');
+function setPausedUI(on){const p=$('pauseBtn');if(p){p.textContent=on?'▶ '+RS.resume:RS.pause;p.classList.toggle('resumeOn',!!on)}
+ let bn=$('pausedBanner');if(!bn){bn=document.createElement('div');bn.id='pausedBanner';bn.className='pausedBanner';$('step').before(bn)}
+ bn.textContent='⏸ '+(RS.paused||'Paused');bn.hidden=!on;$('run').classList.toggle('isPaused',!!on)}
+function finishUI(on){const b=$('doneBtn');if(b){b.textContent=on?'✓ '+(RS.completed||'Completed'):RS.done;b.classList.toggle('completed',!!on);b.disabled=!!on;b.style.opacity=''}
+ const h=$('homeBtn');if(h){h.hidden=!on;h.textContent='🏠 '+(RS.homeB||'Home')}
+ const p=$('pauseBtn');if(p)p.disabled=!!on;if(on)setPausedUI(false)}
+function askYesNo(q,yes,no,danger){return new Promise(res=>{let m=$('askBox');if(m)m.remove();m=document.createElement('div');m.id='askBox';m.className='askBox';
+ m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');
+ m.innerHTML='<div class="askIn"><p class="askQ"></p><button type="button" class="big askYes'+(danger?' danger':'')+'"></button><button type="button" class="big askNo"></button></div>';
+ m.querySelector('.askQ').textContent=q;m.querySelector('.askYes').textContent=yes;m.querySelector('.askNo').textContent=no;
+ document.body.appendChild(m);const done=v=>{m.remove();res(v)};m.querySelector('.askYes').onclick=()=>done(true);m.querySelector('.askNo').onclick=()=>done(false);
+ try{m.querySelector('.askNo').focus()}catch(e){}})}
+function leaveRun(){finished=false;finishUI(false);active=false;run++;clr();Speech.stopSpeaking();Speech.pauseListening();releaseWake();scrubSendButtons();home()}
+let asking=false;
+async function askStop(){if(finished)return leaveRun();if(!active)return stop();if(asking)return;asking=true;
+ const wasPaused=paused;if(!wasPaused){paused=true;clr();Speech.stopSpeaking();if(typeof Adapt!=='undefined')Adapt.pause()}
+ await Speech.pauseListening();const q=RS.stopQ||'Are you sure you want to stop this routine?';Speech.speak(q);
+ const yes=await askYesNo(q,RS.yesStop||'Yes, stop',RS.noGo||'No, keep going',true);asking=false;
+ if(yes){paused=false;setPausedUI(false);return stop()}
+ Speech.stopSpeaking();if(!active)return;
+ if(!wasPaused){paused=false;if(typeof Adapt!=='undefined')Adapt.resume();run++;step('')}}
+function backFromFinish(){if(!finished||!steps.length)return;finished=false;finishUI(false);active=true;paused=false;run++;i=steps.length-1;shPos=null;keepAwake();step('')}
+document.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{const c=b.dataset.c;
+ if(c==='stop')return askStop();
+ if(finished){if(c==='repeat'){Speech.stopSpeaking();return Speech.speak(R.calm?RS.night:RS.finish)}if(c==='back')return backFromFinish();return}
+ if(!active)return;
+ if(c==='repeat'){if(paused)return Speech.speak(pausedMsg());if(greetingPhase)return showGreeting(false);return step('')}
+ if(c==='back'){if(paused)return Speech.speak(pausedMsg());if(greetingPhase)return exitRunBack();if(i===0)return showGreeting(false);i=Math.max(0,i-1);shPos=null;return step('')}
+ if(c==='pause'){paused=!paused;setPausedUI(paused);if(paused){clr();Speech.stopSpeaking();await Speech.pauseListening();if(typeof Adapt!=='undefined')Adapt.pause();const my=run;setTimeout(()=>{if(paused&&active&&run===my)Speech.speak(pausedMsg())},200)}else{if(typeof Adapt!=='undefined')Adapt.resume();run++;step('')}}});
+$('homeBtn').onclick=()=>leaveRun();
+let wake;async function keepAwake(){try{if(NP('KeepAwake'))return NP('KeepAwake').keepAwake();if('wakeLock'in navigator)wake=await navigator.wakeLock.request('screen')}catch(e){}}
+function releaseWake(){try{if(NP('KeepAwake'))return NP('KeepAwake').allowSleep();wake&&wake.release()}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&active)keepAwake()});
+document.addEventListener('visibilitychange',()=>{if(typeof Adapt!=='undefined')Adapt.hidden(document.visibilityState==='hidden')}); // time outside the app is not learned
+// ---------- step editor (used by review page and ✏️) ----------
+function renderSteps(box,r){const dn=dayNames();box.innerHTML='<ol class="tl" style="padding:0"></ol><div class="row"><button class="as">'+esc(t('add'))+'</button><button class="aw">'+esc(t('weatherStep'))+'</button></div><p class="muted small">⏱ '+esc(t('timerEdit')||t('timer'))+'</p>';
+ const ol=box.querySelector('ol');r.steps=r.steps.map(x=>typeof x==='string'?{text:x}:x);
+ r.steps.forEach((x,n)=>{const li=document.createElement('li');li.style.display='block';
+  li.innerHTML=(x.weather?`<b>🌦 ${esc(t('weatherStep'))}</b>`:`<input type="text" class="tx" style="width:100%;font-size:1em;padding:6px">`)+`<div class="opts row small">⏱ <input type="number" min="0" step="1" class="wt" style="width:64px" placeholder="0" inputmode="numeric"> <span class="muted">${esc(t('minutes'))}</span> <label class="row" style="margin:0" title="${esc(t('nagWhen'))}"><input type="checkbox" class="ng">🔔 ${esc(t('nagStep'))}</label> `+
+   dn.map((d,j)=>`<label class="row" style="margin:0"><input type="checkbox" class="dy" data-d="${j}">${d}</label>`).join('')+`<button class="up">↑</button><button class="dn">↓</button><button class="rm">✕</button></div>`;
+  if(!x.weather)li.querySelector('.tx').value=x.text||'';li.querySelector('.wt').value=x.wait?Math.round(x.wait/60):'';li.querySelector('.ng').checked=!!x.nag;
+  li.querySelectorAll('.dy').forEach(c=>c.checked=!x.days||!x.days.length||x.days.includes(+c.dataset.d));
+  const re=f=>()=>{collectSteps(box,r);f();renderSteps(box,r)};
+  li.querySelector('.up').onclick=re(()=>{if(n>0)[r.steps[n-1],r.steps[n]]=[r.steps[n],r.steps[n-1]]});
+  li.querySelector('.dn').onclick=re(()=>{if(n<r.steps.length-1)[r.steps[n+1],r.steps[n]]=[r.steps[n],r.steps[n+1]]});
+  li.querySelector('.rm').onclick=re(()=>r.steps.splice(n,1));ol.appendChild(li)});
+ box.querySelector('.as').onclick=()=>{collectSteps(box,r);r.steps.push({text:''});renderSteps(box,r)};
+ box.querySelector('.aw').onclick=()=>{collectSteps(box,r);r.steps.push({weather:true});renderSteps(box,r)}}
+function collectSteps(box,r){[...box.querySelectorAll('ol>li')].forEach((li,n)=>{const x=r.steps[n];if(!x)return;
+ if(!x.weather)x.text=li.querySelector('.tx').value;const mins=+li.querySelector('.wt').value||0,ng=li.querySelector('.ng').checked;if(mins>0){x.wait=mins*60;if(ng){x.nag=true;delete x.auto}else{delete x.nag;x.auto=x.auto||true}}else{delete x.wait;delete x.auto;delete x.nag} // minutes in UI, seconds stored (same as wizard)
+ const d=[...li.querySelectorAll('.dy')].filter(c=>c.checked).map(c=>+c.dataset.d);if(d.length===7||!d.length)delete x.days;else x.days=d});
+ r.steps=r.steps.filter(x=>x.weather||(x.text||'').trim()!==''||!box.isConnected)}
+let EDR=null;
+function openEditor(id){markParentDevice();EDR=clone(allR()[id]);show('edit');applyLang();$('erName').value=EDR.name;$('erDoneBy').value=EDR.doneBy||'';renderSteps($('erSteps'),EDR);EDR0=editSnap()}
+// v1.2.15: Cancel throws away changes; Back asks first if something was changed
+let EDR0='';
+function editSnap(){if(!EDR)return '';try{const tmp=clone(EDR);collectSteps($('erSteps'),tmp);return JSON.stringify({n:$('erName').value.trim(),b:$('erDoneBy').value,s:tmp.steps})}catch(e){return ''}}
+function editDirty(){return !!EDR&&editSnap()!==EDR0}
+function editCancel(){EDR=null;EDR0='';home()}
+async function editBack(){if(editDirty()&&!(await askYesNo(t('discardQ'),t('yesB'),t('noB'))))return;editCancel()}
+$('erCancel').onclick=()=>editCancel();
+document.querySelectorAll('.erBack').forEach(b=>b.onclick=e=>{e.preventDefault();editBack()});
+$('erSave').onclick=()=>{collectSteps($('erSteps'),EDR);EDR.name=$('erName').value.trim()||EDR.name;EDR.doneBy=$('erDoneBy').value;const R=allR();R[EDR.id]=EDR;saveR(R);showHSAfterSave(allR()[EDR.id])};
+$('erHS').onclick=()=>$('erSave').onclick();
+$('erDel').onclick=()=>{if(!confirm(t('del')+'?'))return;const R=allR();delete R[EDR.id];saveR(R);home()};
+// ---------- self-update (critical for iOS home-screen / standalone) ----------
+function paintVer(){const a=$('aboutVer'),f=$('appVerLabel');if(a)a.textContent=APP_VER;if(f)f.textContent='v'+APP_VER+(isChildMode()?' · Simple mode':'')}
+async function nukeShellAndReload(){
+  try{if('caches'in window){const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}}catch(e){}
+  try{const regs=await navigator.serviceWorker.getRegistrations();await Promise.all(regs.map(r=>r.unregister()))}catch(e){}
+  try{sessionStorage.setItem('dmReloaded',APP_VER)}catch(e){}
+  location.reload()
+}
+async function ensureFreshShell(){
+  paintVer();
+  if(NATIVE||!('serviceWorker'in navigator)) { try{localStorage.setItem('appShellVer',APP_VER)}catch(e){} return false; }
+  try{
+    let refreshing=false;
+    navigator.serviceWorker.addEventListener('controllerchange',()=>{if(refreshing)return;refreshing=true;location.reload()});
+    const reg=await navigator.serviceWorker.register('sw.js?v='+APP_VER,{updateViaCache:'none'});
+    if(reg.waiting)reg.waiting.postMessage({type:'SKIP_WAITING'});
+    reg.addEventListener('updatefound',()=>{const w=reg.installing;if(!w)return;w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)w.postMessage({type:'SKIP_WAITING'})})});
+    try{await reg.update()}catch(e){}
+  }catch(e){}
+  try{
+    const prev=sessionStorage.getItem('dmReloaded');
+    const r=await fetch('version.json?t='+Date.now(),{cache:'no-store'});
+    if(r.ok){const j=await r.json();
+      if(j&&j.v&&j.v!==APP_VER){
+        if(prev===j.v)return false;
+        await nukeShellAndReload();return true}}
+  }catch(e){}
+  try{localStorage.setItem('appShellVer',APP_VER)}catch(e){}
+  return false
+}
+function armStandaloneUpdateChecks(){
+  if(NATIVE||!('serviceWorker'in navigator))return;
+  const poke=()=>navigator.serviceWorker.getRegistration().then(reg=>reg&&reg.update()).catch(()=>{});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){poke();queueSyncUrl()}});
+  if(isStandalone()){poke();setInterval(poke,60e3)}
+}
+// ---------- boot ----------
+(async()=>{
+ if(await ensureFreshShell())return;
+ armStandaloneUpdateChecks();
+ migrateChildMode();wireParentEscape();
+ const launched=await routeLaunch(location.href);
+ migrateChildMode(); // again after import flags
+ await SUB.init();applyLang();paintVer();wireParentEscape();getWeather();
+ if(isChildMode())scrubSendButtons();
+ if(NATIVE&&NP('App')){NP('App').addListener('appUrlOpen',e=>routeLaunch(e.url));try{const u=await NP('App').getLaunchUrl();if(u&&u.url&&await routeLaunch(u.url))return}catch(e){}}
+ if(launched)return;
+ if(!Object.keys(allR()).length){
+  if(isStandalone()&&isChildMode())return showAskResend();
+  return startWizard(false)}
+ home();
+})();

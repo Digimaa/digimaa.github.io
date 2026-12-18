@@ -1,65 +1,258 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8">
+<!doctype html>
+<html lang="en" class="dm-pending">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>DigiMaa</title><meta name="author" content="Net Zero Strategic, LLC"><meta name="copyright" content="© 2026 Net Zero Strategic, LLC">
-<meta name="description" content="DigiMaa: step-by-step spoken routines with praise after every step. By Net Zero Strategic, LLC.">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="DigiMaa" id="appTitle"><meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#4f46e5"><link rel="manifest" href="manifest.webmanifest" id="manifest"><link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-192.png" id="touchIcon">
-<link rel="stylesheet" href="style.css?v=1.2.16"></head><body>
-<header><b data-t="title" id="appLogo">DigiMaa</b><span id="trialTag" class="small"></span></header>
-<main>
-<section id="ob" hidden><div class="prog"><span id="obProg"></span></div><div class="dots" id="obDots"></div><div id="obBody"></div>
- <div class="row nav"><button id="obBack">←</button><button id="obNext" class="primary">Next</button></div></section>
-<section id="home" hidden>
- <div id="subBanner" class="banner" hidden></div><div id="kidBar" class="chips"></div><h2 data-t="myR"></h2><div id="rlist"></div>
- <button id="newR" class="add">＋ <span data-t="newR"></span></button>
- <label><span data-t="lang"></span><select id="lang"></select></label>
- <label><span data-t="mode"></span><select id="mode"><option value="touch" data-t="touch"></option><option value="voice" data-t="voice"></option></select></label>
- <label><span data-t="childQ"></span><input id="kid" autocomplete="off"></label>
- <label><span data-t="tempSet"></span><select id="tempSel"><option value="auto" data-t="tAuto"></option><option value="C">°C</option><option value="F">°F</option></select></label>
- <label><span data-t="praiseSet"></span><select id="praiseSel"><option value="every" data-t="pEvery"></option><option value="some" data-t="pSome"></option><option value="end" data-t="pEnd"></option></select></label>
- <label><span data-t="checkSet"></span><select id="checkSel"><option value="120" data-t="ckYes"></option><option value="0" data-t="ckOff"></option></select></label>
- <label class="row"><input type="checkbox" id="useWeather"> <span data-t="weatherStep"></span></label>
- <label><span data-t="cityQ"></span><input id="city" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done"></label><p class="muted small" id="cityInfo"></p>
- <div class="subbox"><b data-t="subSec"></b><div id="subLine" class="muted"></div><a id="manageSub" target="_blank" rel="noopener" data-t="manage"></a></div>
- <p class="links"><a href="#" id="toAbout" data-t="about"></a></p>
-</section>
-<section id="childHome" hidden>
- <div id="childGreet" class="childGreet"></div>
- <div id="childList"></div>
- <p class="links childParent"><a href="#" id="toParent" data-t="parentLink">Parent</a></p>
-</section>
-<section id="launch" hidden><div id="lIcon" class="bigicon"></div><h2 id="lName"></h2><button id="lStart" class="big" data-t="tapStart"></button><p class="links"><a href="./" data-t="myR"></a></p></section>
-<section id="run" hidden>
- <div id="rname" class="muted"></div><div class="barw"><div id="bar"></div></div>
- <div id="step"></div><div id="status" class="muted"></div>
- <button id="doneBtn" class="big" data-t="done"></button>
- <button id="homeBtn" class="big homeBtn" hidden>🏠 Home</button>
- <div class="row3"><button data-c="back" data-t="back"></button><button data-c="repeat" data-t="repeat"></button><button data-c="pause" id="pauseBtn" data-t="pause"></button><button data-c="stop" data-t="stop"></button></div>
-</section>
-<section id="edit" hidden><button type="button" class="erBack backBtn">← <span data-t="backB">Back</span></button><label for="erName" class="muted small">✏️ Routine name</label><input id="erName" placeholder="Routine name" aria-label="Routine name"><label><span data-t="doneBy"></span><input type="time" id="erDoneBy"></label><div id="erSteps"></div>
- <div class="row erActions"><button id="erSave" class="primary" data-t="save"></button><button id="erCancel" data-t="cancel">Cancel</button></div>
- <div class="row"><button id="erHS" data-t="pin"></button><button id="erDel" data-t="del"></button></div>
- <button type="button" class="erBack backBtn">← <span data-t="backB">Back</span></button></section>
-<section id="paywall" hidden>
- <h2 data-t="subTitle"></h2><p data-t="subBody"></p>
- <button class="big" id="buyM" data-t="monthly"></button><button class="big" id="buyY" data-t="yearly"></button>
- <button id="trial" data-t="trial" hidden></button><button id="restore" data-t="restore"></button>
- <p class="muted small"><span id="payFine">Subscriptions renew automatically until cancelled in your App Store / Google Play account settings. Payment is charged to your store account at confirmation.</span> <a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></p>
- <p class="links"><a href="#" class="toHome" data-t="later"></a></p>
-</section>
-<section id="bring" hidden>
- <h2 data-t="bringTitle"></h2><p data-t="bringBody"></p>
- <textarea id="bringIn" rows="5" style="width:100%;font-size:14px" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
- <button class="big" id="bringGo" data-t="bringGo"></button>
- <p class="muted small" data-t="bringHelp"></p>
-</section>
-<section id="about" hidden>
- <h2>DigiMaa</h2><p>Version <span id="aboutVer">1.2.16</span></p><p>Published by <b>Net Zero Strategic, LLC</b>.</p>
- <p>© 2026 Net Zero Strategic, LLC. All rights reserved.</p>
- <p><a href="privacy.html" data-t="privacy"></a> · <a href="terms.html" data-t="terms"></a></p>
- <p class="links"><a href="#" class="toHome">←</a></p>
-</section>
-</main><div id="sheet" class="sheet" hidden><div class="sheetIn" id="sheetIn"></div></div>
-<footer>© 2026 Net Zero Strategic, LLC · <span id="appVerLabel">v1.2.16</span></footer>
-<script src="i18n.js?v=1.2.16"></script><script src="i18n-ob.js?v=1.2.16"></script><script src="i18n-sub.js?v=1.2.16"></script><script src="i18n-ux.js?v=1.2.16"></script><script src="i18n-ux2.js?v=1.2.16"></script><script src="i18n-hs.js?v=1.2.16"></script><script src="i18n-nag.js?v=1.2.16"></script><script src="i18n-wx.js?v=1.2.16"></script><script src="i18n-v15.js?v=1.2.16"></script><script src="i18n-v16.js?v=1.2.16"></script><script src="subscription.js?v=1.2.16"></script><script src="speech.js?v=1.2.16"></script><script src="adapt.js?v=1.2.16"></script><script src="app.js?v=1.2.16"></script>
-</body></html>
+<title>DigiMaa — spoken routines for independence and freedom</title>
+<meta name="author" content="Net Zero Strategic, LLC">
+<meta name="copyright" content="© 2026 Net Zero Strategic, LLC">
+<meta name="description" content="DigiMaa is a lifestyle and productivity tool promoting independence and freedom through spoken, step-by-step routine checklists — for families, special needs from home care to school care, and seniors. By Net Zero Strategic, LLC.">
+<meta property="og:title" content="DigiMaa — spoken routines for independence and freedom">
+<meta property="og:description" content="A lifestyle and productivity tool promoting independence and freedom through spoken, step-by-step routine checklists.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#FDFBF7">
+<link rel="icon" href="logo/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="logo/favicon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="logo/apple-touch-icon.png">
+<!-- DigiMaa landing gate: share links, routine links, Home Screen apps and "Try in browser" go straight to the web app in /app/. -->
+<script>
+(function () {
+  var go = false;
+  try {
+    var p = new URLSearchParams(location.search || '');
+    var keys = ['child', 'share', 'r', 'd', 'app'];
+    for (var i = 0; i < keys.length; i++) if (p.has(keys[i])) go = true;
+    // Legacy links that carried the routine in the #hash (#d=... / #r=...)
+    if (/(^|[#&?\/])[dr]=/.test(location.hash || '')) go = true;
+    // Installed Home Screen / standalone web app opened at the root
+    var standalone = false;
+    try { standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || !!navigator.standalone; } catch (e) {}
+    if (standalone) go = true;
+  } catch (e) {}
+  if (go) {
+    location.replace('app/' + location.search + location.hash);
+  } else {
+    document.documentElement.classList.remove('dm-pending');
+  }
+})();
+</script>
+<style>html.dm-pending body{visibility:hidden}</style>
+<link rel="stylesheet" href="landing.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="./" aria-label="DigiMaa home">
+      <img src="logo/digimaa-header-lockup.png" width="1392" height="470" alt="DigiMaa">
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#who">Who it's for</a>
+      <a href="#languages">Languages</a>
+      <a href="privacy.html">Privacy</a>
+      <a class="btn btn-primary btn-sm" href="app/?app=1">Try in browser</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <!-- HERO -->
+  <section class="hero">
+    <div class="wrap hero-in">
+      <div class="hero-copy">
+        <p class="eyebrow tagline">Look, Ma, no hands!</p>
+        <h1>Independence and freedom, <span class="accent">one clear step at a time</span></h1>
+        <p class="lead">DigiMaa is a lifestyle and productivity tool promoting independence and freedom through spoken, step-by-step routine checklists — for families, special needs from home care to school care, and seniors.</p>
+        <div class="cta">
+          <a class="btn btn-primary btn-lg" href="app/?app=1">Try in browser</a>
+          <a class="btn btn-ghost btn-lg" href="#how">See how it works</a>
+        </div>
+        <p class="fine">No account needed · Nothing to install to try it</p>
+        <div class="stores" aria-label="Coming soon to App Store and Google Play">
+          <p class="stores-label">Coming soon to App Store &amp; Google Play</p>
+          <div class="badges">
+            <span class="badge" aria-disabled="true">
+              <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M16.4 12.7c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9s-1.8-.8-3-.8c-1.6 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7 2-1.1 2.8-2.2c.9-1.3 1.2-2.5 1.3-2.6-.1 0-2.5-1-2.5-3.9zM14.1 5.8c.6-.8 1.1-1.9 1-3-.9 0-2.1.6-2.7 1.4-.6.7-1.1 1.8-1 2.9 1 .1 2.1-.5 2.7-1.3z"/></svg>
+              <span><small>Coming soon on the</small><b>App Store</b></span>
+            </span>
+            <span class="badge" aria-disabled="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="#34d399" d="M3.6 2.3c-.3.3-.5.8-.5 1.4v16.6c0 .6.2 1.1.5 1.4l.1.1 9.3-9.3v-.2L3.7 2.2l-.1.1z"/><path fill="#fbbf24" d="M16.1 15.6 13 12.5v-.2l3.1-3.1.1.1 3.7 2.1c1 .6 1 1.5 0 2.1l-3.8 2.1z"/><path fill="#fb7185" d="m16.2 15.5-3.2-3.2-9.4 9.4c.3.4.9.4 1.6 0l11-6.2"/><path fill="#60a5fa" d="M16.2 9.3 5.2 3.1c-.7-.4-1.3-.3-1.6 0l9.4 9.4 3.2-3.2z"/></svg>
+              <span><small>Coming soon on</small><b>Google Play</b></span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-visual" aria-hidden="true">
+        <div class="blob"></div>
+        <div class="phone">
+          <div class="phone-screen">
+            <div class="ph-head"><img src="logo/digimaa-app-icon-1024.png" width="22" height="22" alt=""><b>DigiMaa</b></div>
+            <div class="ph-body">
+              <div class="ph-routine"><span>☀️ Morning routine</span><span class="ph-count">Step 2 of 6</span></div>
+              <div class="ph-bar"><i></i></div>
+              <div class="ph-speak"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span> DigiMaa is speaking</div>
+              <p class="ph-step">Wash your hands — and once you are done, say <em>“I am done”</em>.</p>
+              <div class="ph-done">Done</div>
+              <div class="ph-row"><span>Back</span><span>Repeat</span><span>Pause</span><span>Stop</span></div>
+              <div class="ph-hint">🎙️ Voice + Touch · or just tap Done</div>
+            </div>
+          </div>
+        </div>
+        <div class="float-card float-1"><span class="fc-ico">↗️</span><span><b>Send to their phone</b><small>Share a routine in one tap</small></span></div>
+        <div class="float-card float-2"><span class="fc-ico">🌤️</span><span><b>Jacket reminder</b><small>Checks today’s weather</small></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW IT WORKS -->
+  <section id="how" class="section">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow">How it works</p>
+        <h2>Three simple steps</h2>
+      </div>
+      <ol class="steps">
+        <li class="step">
+          <span class="num">1</span>
+          <div class="step-ico">📝</div>
+          <h3>Pick or build a routine</h3>
+          <p>Start from a ready-made routine or make your own. Choose a name, an icon and a color, and put the steps in the order that works best.</p>
+        </li>
+        <li class="step">
+          <span class="num">2</span>
+          <div class="step-ico">🔊</div>
+          <h3>DigiMaa speaks one clear step at a time</h3>
+          <p>Each step is spoken aloud, calmly and clearly. Choose <b>Voice + Touch</b> for hands-free routines, or <b>Touch only</b>.</p>
+        </li>
+        <li class="step">
+          <span class="num">3</span>
+          <div class="step-ico">✅</div>
+          <h3>Confirm and move on</h3>
+          <p>Say “I am done” or tap <b>Done</b> to go to the next step. Or share a routine to a family member’s phone in one tap with <b>Send to their phone</b>.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- WHO IT'S FOR -->
+  <section id="who" class="section section-tint">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow">Who it’s for</p>
+        <h2>Made for everyday independence</h2>
+        <p class="sec-lead">Morning, bedtime, after school or arriving home — DigiMaa helps people follow their own routine, one step at a time.</p>
+      </div>
+      <div class="cards3">
+        <article class="card">
+          <div class="card-ico ico-a">👨‍👩‍👧</div>
+          <h3>Families &amp; daily routines</h3>
+          <p>Make mornings and bedtimes calmer. Set up a routine once, send it to a family member’s phone, and let DigiMaa guide each step.</p>
+        </article>
+        <article class="card">
+          <div class="card-ico ico-b">🏡</div>
+          <h3>Special needs — from home care to school care</h3>
+          <p>Clear, predictable steps spoken the same way every time, at home, at school and everywhere in between. Caregivers and teachers can share routines easily.</p>
+        </article>
+        <article class="card">
+          <div class="card-ico ico-c">🌤️</div>
+          <h3>Seniors &amp; everyday independence</h3>
+          <p>Large buttons, a friendly spoken voice and simple routines — like starting the day, taking an afternoon walk or getting ready for bed — for doing things your own way.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- HIGHLIGHTS -->
+  <section class="section">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow">Highlights</p>
+        <h2>Thoughtful features, simply done</h2>
+      </div>
+      <div class="features">
+        <article class="feat">
+          <div class="feat-ico">🎙️</div>
+          <h3>Voice + Touch, hands-free</h3>
+          <p>DigiMaa speaks each step, and you simply say “I am done” to move on — no tapping needed. Prefer buttons? Touch only works too.</p>
+        </article>
+        <article class="feat">
+          <div class="feat-ico">↗️</div>
+          <h3>Shareable routines</h3>
+          <p>Use <b>Send to their phone</b> to share a routine by text or WhatsApp. It opens ready to use on their phone.</p>
+        </article>
+        <article class="feat">
+          <div class="feat-ico">⏱️</div>
+          <h3>Timers &amp; weather reminders</h3>
+          <p>Add a timer to any step, and let DigiMaa remind you about a jacket, raincoat or sunscreen based on today’s weather in your city.</p>
+        </article>
+        <article class="feat">
+          <div class="feat-ico">🔒</div>
+          <h3>Privacy first</h3>
+          <p>No accounts, no ads, no tracking. Your routines stay on your device. <a href="privacy.html">Read our privacy policy</a>.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- LANGUAGES -->
+  <section id="languages" class="section section-warm">
+    <div class="wrap lang-in">
+      <div class="lang-note">
+        <img src="logo/digimaa-mark.png" width="807" height="607" alt="Caring hands holding a smaller hand beneath a golden heart">
+        <div>
+          <p class="eyebrow">Languages</p>
+          <h2>English first, more languages coming soon</h2>
+          <p class="sec-lead">DigiMaa launches in English first. More languages are coming soon.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PRICING -->
+  <section id="pricing" class="section">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow">Pricing</p>
+        <h2>Simple pricing</h2>
+        <p class="sec-lead">Start with a <b>1-week free trial</b>. Voice + Touch and every feature are included.</p>
+      </div>
+      <div class="prices">
+        <div class="price">
+          <p class="price-name">Monthly</p>
+          <p class="price-amt">$7.99<span>/month</span></p>
+          <p class="price-note">1-week free trial</p>
+        </div>
+        <div class="price price-best">
+          <span class="tag">Best value</span>
+          <p class="price-name">Yearly</p>
+          <p class="price-amt">$59.99<span>/year</span></p>
+          <p class="price-note">1-week free trial</p>
+        </div>
+      </div>
+      <p class="price-fine">Available when DigiMaa launches on the App Store and Google Play. You can try DigiMaa in your browser now.</p>
+      <div class="cta center"><a class="btn btn-primary btn-lg" href="app/?app=1">Try in browser</a></div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="foot-brand">
+      <img src="logo/digimaa-mark.png" width="807" height="607" alt="">
+      <div><b>DigiMaa</b><small>Published by Net Zero Strategic, LLC</small></div>
+    </div>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="privacy.html">Privacy Policy</a>
+      <a href="terms.html">Terms of Use</a>
+      <a href="support.html">Support</a>
+      <a href="https://netzerostrategicllc.com" rel="noopener">netzerostrategicllc.com</a>
+      <a href="mailto:customer@netzerostrategicllc.com">customer@netzerostrategicllc.com</a>
+    </nav>
+  </div>
+  <p class="foot-copy">© 2026 Net Zero Strategic, LLC. All rights reserved.</p>
+</footer>
+</body>
+</html>
