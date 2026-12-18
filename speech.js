@@ -1,21 +1,33 @@
 // Speech layer: native Capacitor plugins when running as an app, Web Speech API in the browser.
 const Cap=window.Capacitor,NATIVE=!!(Cap&&Cap.isNativePlatform&&Cap.isNativePlatform());
 const NP=n=>NATIVE&&Cap.Plugins&&Cap.Plugins[n];
-const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,
+const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:false,_gen:0,_cooldownUntil:0,_lastText:'',
  // o (optional): {voice, pitch, rate}. Reminders use the default voice; without o everything is as before.
  async speak(text,o){const id=++this._say;o=o||{};
+  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);
   const cap=ms=>new Promise(res=>{const t=setTimeout(res,ms);return t});
-  if(NP('TextToSpeech')){try{await NP('TextToSpeech').stop()}catch(e){}
-   const a={text,lang:this.lang,rate:o.rate||.9};if(o.pitch)a.pitch=Math.max(.5,Math.min(2,o.pitch));
-   try{await Promise.race([NP('TextToSpeech').speak(a),cap(8000)])}catch(e){}return}
-  if(!window.speechSynthesis)return;
-  return new Promise(res=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=this.lang;u.rate=o.rate||.9;if(o.pitch)u.pitch=Math.max(.1,Math.min(2,o.pitch));
-   const v=o.voice||speechSynthesis.getVoices().find(v=>v.lang&&v.lang.replace('_','-').toLowerCase().startsWith(this.lang.slice(0,2).toLowerCase()));if(v)u.voice=v;
-   window._u=u;let f=false;const fin=()=>{if(!f&&id===this._say){f=true;res()}};u.onend=fin;u.onerror=fin;
-   // Cap wait so greeting never blocks scheduling step 1 (iOS can delay/miss onend)
-   setTimeout(fin,Math.min(8000,2500+Math.min(text.length,80)*60));
-   try{speechSynthesis.speak(u)}catch(e){fin()}})},
- stopSpeaking(){this._say++;if(NP('TextToSpeech'))NP('TextToSpeech').stop().catch(()=>{});else if(window.speechSynthesis)speechSynthesis.cancel()},
+  try{
+   if(NP('TextToSpeech')){try{await Promise.race([NP('TextToSpeech').stop(),cap(800)])}catch(e){}
+    const a={text,lang:this.lang,rate:o.rate||.9};if(o.pitch)a.pitch=Math.max(.5,Math.min(2,o.pitch));
+    // v1.2.15+: wait long enough for longer prompts (old fixed 8 s let the next prompt cut this one off)
+    try{await Promise.race([NP('TextToSpeech').speak(a),cap(Math.min(20000,Math.max(8000,3000+String(text).length*90)))])}catch(e){}
+    return}
+   if(!window.speechSynthesis)return;
+   if(speechSynthesis.speaking||speechSynthesis.pending){speechSynthesis.cancel();await new Promise(r=>setTimeout(r,150));if(id!==this._say)return}
+   await new Promise(res=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=this.lang;u.rate=o.rate||.9;if(o.pitch)u.pitch=Math.max(.1,Math.min(2,o.pitch));
+    const v=o.voice||speechSynthesis.getVoices().find(v=>v.lang&&v.lang.replace('_','-').toLowerCase().startsWith(this.lang.slice(0,2).toLowerCase()));if(v)u.voice=v;
+    window._u=u;let f=false;const fin=()=>{if(!f&&id===this._say){f=true;res()}};u.onend=fin;u.onerror=fin;
+    setTimeout(fin,Math.min(15000,2500+String(text).length*75));
+    try{speechSynthesis.speak(u)}catch(e){fin()}});
+  }finally{
+   if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+750}}},
+ stopSpeaking(){this._say++;this._speaking=false;if(NP('TextToSpeech')){try{NP('TextToSpeech').stop().catch(()=>{})}catch(e){}}else if(window.speechSynthesis)speechSynthesis.cancel()},
+ // v1.2.15: give the speech engine a moment before the first words so the greeting is not clipped at the start
+ async ready(){const w=ms=>new Promise(r=>setTimeout(r,ms));
+  if(NATIVE){await w(this._warm?250:700);this._warm=true;return}
+  if(window.speechSynthesis&&!speechSynthesis.getVoices().length)await new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r()}};
+   try{speechSynthesis.addEventListener('voiceschanged',f,{once:true})}catch(e){}setTimeout(f,1200)});
+  await w(this._warm?150:400);this._warm=true},
  unlock(){try{if(!NATIVE&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}},
  async micAvailable(){
   if(NP('SpeechRecognition')){const p=NP('SpeechRecognition');try{const a=await p.available();if(!a.available)return false;let s=await p.checkPermissions();
@@ -23,22 +35,70 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return false;
   try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}catch(e){return false}
   const r=new SR();r.lang=this.lang;r.continuous=!/iPad|iPhone|iPod/.test(navigator.userAgent);r.interimResults=false;
-  r.onresult=e=>{const t=e.results[e.results.length-1][0].transcript;this.onHeard&&this.onHeard(t)};
-  r.onend=()=>{if(this._on)setTimeout(()=>{try{this._on&&r.start()}catch(e){}},250)};
+  r.onresult=e=>{if(!this._on||this._speaking||Date.now()<this._cooldownUntil)return;const g=this._gen;const t=e.results[e.results.length-1][0].transcript;this.onHeard&&this.onHeard(t,g)};
+  r.onend=()=>{if(this._on&&!this._speaking)setTimeout(()=>{try{this._on&&!this._speaking&&r.start()}catch(e){}},250)};
   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')this._on=false};
   this._rec=r;return true},
- async listen(){if(this._on)return;this._on=true;
-  if(NP('SpeechRecognition')){const p=NP('SpeechRecognition');
-   if(!this._l){this._l=await p.addListener('partialResults',d=>{const m=d.matches&&d.matches[0];if(m&&/\S/.test(m)){clearTimeout(this._pt);this._pt=setTimeout(()=>this.onHeard&&this.onHeard(m),900)}});
-    p.addListener('listeningState',d=>{if(d.status==='stopped'&&this._on)setTimeout(()=>{this._on=false;this.listen()},300)})}
-   try{await p.start({language:this.lang,partialResults:true,popup:false,maxResults:1})}catch(e){this._on=false;setTimeout(()=>this.listen(),1000)}return}
-  try{this._rec&&this._rec.start()}catch(e){}},
- async pauseListening(){this._on=false;if(NP('SpeechRecognition'))try{await NP('SpeechRecognition').stop()}catch(e){};try{this._rec&&this._rec.abort()}catch(e){}}
+  // ---- native (app) listening: serialized restarts + strict echo/stale-session gating (build 4 -> v1.2.16) ----
+  _q:Promise.resolve(),_want:false,_listening:false,_starting:false,_fails:0,_rt:null,_dictating:false,
+  _sleep(ms){return new Promise(r=>setTimeout(r,ms))},
+  _chain(fn){const run=this._q.then(fn,fn);this._q=run.catch(()=>{});return run},
+  _tm(pr,ms,v){return Promise.race([Promise.resolve(pr).catch(()=>v),new Promise(r=>setTimeout(()=>r(v),ms))])},
+  async _isListening(p){try{const s=await this._tm(p.isListening(),800,null);return !!(s&&s.listening)}catch(e){return false}},
+  async _stopNative(p){try{await this._tm(p.stop(),1200,null)}catch(e){}
+   for(let k=0;k<10&&await this._isListening(p);k++)await this._sleep(50);
+   this._listening=false},
+  _later(ms){clearTimeout(this._rt);this._rt=setTimeout(()=>{this._rt=null;if(this._want&&!this._dictating&&!this._speaking)this.listen()},ms)},
+  _backoff(){this._fails=Math.min(this._fails+1,5);return Math.min(4000,400*Math.pow(2,this._fails-1))},
+  _wire(p){if(this._l)return;this._l=true;
+   p.addListener('partialResults',d=>{
+    // v1.2.16: NEVER accept partialResults while speaking, paused, stopped, or during post-TTS cooldown
+    if(!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
+    const m=d.matches&&d.matches[0];if(!m||!/\S/.test(m))return;
+    const g=this._gen;this._fails=0;clearTimeout(this._pt);
+    this._pt=setTimeout(()=>{
+     if(g!==this._gen||!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
+     this.onHeard&&this.onHeard(m,g)},900)});
+   p.addListener('listeningState',d=>{if(d.status==='started'){this._listening=true;return}
+    if(d.status==='stopped'){this._listening=false;
+     if(this._want&&!this._dictating&&!this._starting&&!this._speaking)this._later(350)}})},
+  async _startNative(myGen){
+   const p=NP('SpeechRecognition');if(!p||!this._want||this._dictating||this._speaking||myGen!==this._gen)return;
+   this._wire(p);
+   if(this._starting)return;
+   if(this._listening||await this._isListening(p))return;
+   // v1.2.16: wait out post-TTS cooldown so room/speaker echo dies out before mic opens
+   const cool=this._cooldownUntil-Date.now();
+   if(cool>0)await this._sleep(cool);
+   await this._sleep(150);
+   if(!this._want||this._dictating||this._speaking||myGen!==this._gen)return;
+   this._starting=true;
+   try{await p.start({language:this.lang,partialResults:true,popup:false,maxResults:1});this._listening=true}
+   catch(e){this._listening=false;const msg=String(e&&(e.message||e)||'');
+    if(/Missing permission|denied|restricted/i.test(msg)){this._want=false;return}
+    if(this._want&&!this._speaking&&myGen===this._gen)this._later(this._backoff())}
+   finally{this._starting=false}},
+  async listen(){
+   const p=NP('SpeechRecognition');
+   const myGen=this._gen;
+   if(p){this._want=true;this._on=true;clearTimeout(this._rt);this._rt=null;return this._chain(()=>this._startNative(myGen))}
+   if(this._on)return;this._on=true;
+   const cool=this._cooldownUntil-Date.now();
+   if(cool>0)await this._sleep(cool);
+   if(!this._on||this._speaking||myGen!==this._gen)return;
+   try{this._rec&&this._rec.start()}catch(e){}},
+  async pauseListening(){this._gen++;this._on=false;clearTimeout(this._pt);
+   const p=NP('SpeechRecognition');
+   if(p){this._want=false;clearTimeout(this._rt);this._rt=null;await this._chain(()=>this._stopNative(p));return}
+   try{this._rec&&this._rec.abort()}catch(e){}},
 };
 // one-shot dictation for typed answers in the interview
 Speech.dictate=async function(lang){
  if(NP('SpeechRecognition')){const p=NP('SpeechRecognition');try{let s=await p.checkPermissions();if(s.speechRecognition!=='granted')s=await p.requestPermissions();
-   const r=await p.start({language:lang,partialResults:false,popup:true,maxResults:1});return (r&&r.matches&&r.matches[0])||''}catch(e){return ''}}
+   const wasWanted=this._want;await this.pauseListening();this._dictating=true;
+   try{const r=await this._chain(async()=>{if(await this._isListening(p)){await this._stopNative(p);await this._sleep(150)}
+     return p.start({language:lang,partialResults:false,popup:true,maxResults:1})});return (r&&r.matches&&r.matches[0])||''}
+   finally{this._dictating=false;if(wasWanted){this._want=true;this._on=true;this._later(350)}}}catch(e){this._dictating=false;return ''}}
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return '';
  return new Promise(res=>{const r=new SR();r.lang=lang;r.interimResults=false;r.maxAlternatives=1;let t='';
   r.onresult=e=>{t=e.results[0][0].transcript};r.onend=()=>res(t);r.onerror=()=>res('');try{r.start()}catch(e){res('')}setTimeout(()=>{try{r.stop()}catch(e){}},8000)})};
