@@ -4,7 +4,7 @@
 // - Offline: navigations under /app/ get the cached app shell (/app/index.html);
 //   navigations to the root get the cached landing page.
 // - Never caches version.json.
-const C='digimaa-landing-v2';
+const C='digimaa-landing-v3';
 const SHELL=['./','index.html','landing.css','logo/digimaa-header-lockup.png','logo/favicon-192.png','logo/digimaa-mark.png','app/','app/index.html'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(SHELL)).catch(()=>{}))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
