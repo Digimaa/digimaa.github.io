@@ -22,7 +22,26 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
     try{speechSynthesis.speak(u)}catch(e){fin()}});
   }finally{
    if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+750}}},
- stopSpeaking(){this._say++;this._speaking=false;if(NP('TextToSpeech')){try{NP('TextToSpeech').stop().catch(()=>{})}catch(e){}}else if(window.speechSynthesis)speechSynthesis.cancel()},
+ stopSpeaking(){this._say++;this._speaking=false;if(window.VoiceClips){try{window.VoiceClips.stop()}catch(e){}}if(NP('TextToSpeech')){try{NP('TextToSpeech').stop().catch(()=>{})}catch(e){}}else if(window.speechSynthesis)speechSynthesis.cancel()},
+ // v1.3.0: play an on-device loved-one voice clip if present (stopping mic first to avoid Android STREAM_MUSIC mute/echo), else fall back to TTS
+ async playClipOrSpeak(clipId,fallbackText,o){
+  if(!clipId||!window.VoiceClips)return this.speak(fallbackText,o);
+  let has=false;
+  try{has=await window.VoiceClips.has(clipId)}catch(e){has=false}
+  if(!has)return this.speak(fallbackText,o);
+  const id=++this._say;
+  this._speaking=true;this._lastText=String(fallbackText||'');clearTimeout(this._pt);this._lastPartial=null;
+  if(NP('SpeechRecognition')&&(this._listening||this._starting)){try{await this._stopNative(NP('SpeechRecognition'))}catch(e){}}
+  let played=false;
+  try{
+   if(id!==this._say)return;
+   played=await window.VoiceClips.play(clipId);
+  }catch(e){played=false}
+  finally{
+   if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+750}
+  }
+  if(!played&&id===this._say)return this.speak(fallbackText,o);
+ },
  // v1.2.15: give the speech engine a moment before the first words so the greeting is not clipped at the start
  async ready(){const w=ms=>new Promise(r=>setTimeout(r,ms));
   if(NATIVE){await w(this._warm?250:700);this._warm=true;return}

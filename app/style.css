@@ -108,3 +108,70 @@ input.inputErr{border:2px solid #dc2626!important;outline:none}
 .hsCloseBtn{border:0;background:#eef2ff;color:#312e81;border-radius:999px;width:36px;height:36px;font-size:1.1em;padding:0;cursor:pointer}
 .hsModalIn .bigicon{width:96px;height:96px;line-height:96px;font-size:3em;border-radius:22px;margin:10px auto}
 .askIn input.askInput{display:block;width:100%;font-size:1.15em;padding:12px;border-radius:12px;border:1px solid #c7c7f0;margin:8px 0 4px}
+
+
+/* v1.3.0: Native visual polish, circular SVG countdown ring, scheduled reminders, loved-one voice, caregiver check-in */
+body{-webkit-font-smoothing:antialiased;background:linear-gradient(180deg,#f5f6ff 0%,#eef2ff 100%);min-height:100vh}
+header{box-shadow:0 2px 10px rgba(49,46,129,.18);letter-spacing:-.01em}
+button,a.big{transition:transform .12s ease,box-shadow .16s ease,background-color .16s ease}
+button:active:not(:disabled),a.big:active{transform:scale(.98)}
+.rbtn{box-shadow:0 4px 14px rgba(30,27,75,.14);font-weight:600;text-align:start;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.rrow button.s{background:#fff;border:1px solid #d8d9f8;box-shadow:0 1px 4px rgba(30,27,75,.06);border-radius:14px}
+.add{background:#fff;border:2px dashed #a5b4fc;color:#4338ca;font-weight:600;border-radius:16px}
+.schedBadge{display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,.22);color:#fff;font-size:.66em;font-weight:600;padding:4px 10px;border-radius:999px;white-space:nowrap;backdrop-filter:blur(4px)}
+#childList .childStart{box-shadow:0 6px 20px rgba(30,27,75,.15);font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center}
+#step{background:#fff;border-radius:24px;padding:24px 20px;box-shadow:0 8px 26px rgba(49,46,129,.09);border:1px solid rgba(99,102,241,.12);line-height:1.25;display:flex;align-items:center;justify-content:center}
+#step.stepEnter{animation:dmStepIn .26s cubic-bezier(.22,1,.36,1)}
+#step.finishPop{font-size:3.2em;background:linear-gradient(135deg,#ecfdf5,#eef2ff);border-color:#a7f3d0;animation:dmPop .42s cubic-bezier(.22,1,.36,1)}
+@keyframes dmStepIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+@keyframes dmPop{0%{opacity:0;transform:scale(.86)}65%{transform:scale(1.04)}100%{opacity:1;transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){
+ #step.stepEnter,#step.finishPop{animation:none!important}
+ button,a.big,.timerProg{transition:none!important}
+}
+#doneBtn{box-shadow:0 8px 22px rgba(22,163,74,.28);font-weight:700;letter-spacing:-.01em}
+.barw{height:10px;background:#e0e7ff;border-radius:999px;margin:8px 0 4px}
+#bar{border-radius:999px;background:linear-gradient(90deg,#22c55e,#16a34a)}
+
+/* Circular SVG countdown ring */
+.timerWrap{position:relative;width:124px;height:124px;margin:6px auto 14px;display:flex;align-items:center;justify-content:center}
+.timerWrap[hidden]{display:none}
+.timerRing{transform:rotate(-90deg);display:block}
+.timerTrack{fill:none;stroke:#e0e7ff;stroke-width:9}
+.timerProg{fill:none;stroke:#4f46e5;stroke-width:9;stroke-linecap:round;transition:stroke-dashoffset .25s linear,stroke .25s ease}
+.timerCenter{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+#timerText{font-size:1.55em;font-weight:700;font-variant-numeric:tabular-nums;color:#1e1b4b;line-height:1.05}
+.timerSub{font-size:.72em;font-weight:600;color:#64748b;margin-top:2px}
+.timerWrap.isNag .timerProg{stroke:#d97706}
+.timerWrap.isNag #timerText{color:#b45309}
+.timerWrap.isNag .timerSub{color:#d97706}
+#run.isPaused .timerWrap{opacity:.5}
+
+/* Settings & Editor cards */
+.cardSec{background:#fff;border-radius:16px;padding:14px 16px;margin:14px 0;box-shadow:0 2px 10px rgba(30,27,75,.06);border:1px solid #e2e5fa}
+.cardSec[hidden]{display:none}
+.cardSecHead{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;font-size:1.04em}
+.cardSub{margin:4px 0 8px}
+.schedToggle{margin:0;font-size:1.05em;cursor:pointer}
+.schedDays{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.schedDays label{margin:0;display:inline-flex;align-items:center;gap:4px;background:#f5f6ff;border:1px solid #d8d9f8;border-radius:10px;padding:6px 9px;font-size:.9em}
+
+/* Loved-one voice recording rows */
+.vcRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid #eef0fb}
+.vcRow:first-of-type{border-top:0}
+.vcMeta{display:flex;align-items:center;gap:8px;flex:1;min-width:140px}
+.vcLabel{font-weight:600;font-size:.96em}
+.vcBadge{display:inline-block;background:#dcfce7;color:#15803d;font-size:.75em;font-weight:700;padding:2px 8px;border-radius:999px}
+.vcBtns{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.vcBtns button{font-size:.86em;padding:7px 10px;border-radius:10px}
+.vcRecBtn.recording{background:#dc2626;color:#fff;border-color:#dc2626;font-weight:700}
+.stepVoice{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;padding-top:6px;border-top:1px dashed #e5e7eb}
+.stepVoice button{font-size:.82em;padding:5px 9px;border-radius:9px}
+
+/* Caregiver Check-In button & Recent Completions */
+.checkinBtn{text-decoration:none;text-align:center;background:linear-gradient(135deg,#0284c7,#4f46e5);color:#fff;font-weight:700;font-size:1.3em;padding:18px 16px;box-shadow:0 6px 18px rgba(79,70,229,.25)}
+.checkinBtn[hidden]{display:none}
+.recentList{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px}
+.recentItem{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#f8f9ff;border-radius:10px;font-size:.92em}
+.recentName{font-weight:600;color:#1e1b4b}
+.recentTime{color:#64748b;font-size:.86em;white-space:nowrap}

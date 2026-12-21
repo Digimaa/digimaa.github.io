@@ -4,7 +4,7 @@
 <meta name="description" content="DigiMaa: step-by-step spoken routines with praise after every step. By Net Zero Strategic, LLC.">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="DigiMaa" id="appTitle"><meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#4f46e5"><link rel="manifest" href="manifest.webmanifest" id="manifest"><link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-192.png" id="touchIcon">
-<link rel="stylesheet" href="style.css?v=1.2.19"></head><body>
+<link rel="stylesheet" href="style.css?v=1.3.0"></head><body>
 <header><b data-t="title" id="appLogo">DigiMaa</b><span id="trialTag" class="small"></span></header>
 <main>
 <section id="ob" hidden><div class="prog"><span id="obProg"></span></div><div class="dots" id="obDots"></div><div id="obBody"></div>
@@ -12,6 +12,7 @@
 <section id="home" hidden>
  <div id="subBanner" class="banner" hidden></div><div id="kidBar" class="chips"></div><h2 data-t="myR"></h2><div id="rlist"></div>
  <button id="newR" class="add">＋ <span data-t="newR"></span></button>
+ <div id="recentCard" class="cardSec" hidden><div class="cardSecHead"><b>✅ Recent completions</b></div><ul id="recentList" class="recentList"></ul></div>
  <label><span data-t="lang"></span><select id="lang"></select></label>
  <label><span data-t="mode"></span><select id="mode"><option value="touch" data-t="touch"></option><option value="voice" data-t="voice"></option></select></label>
  <label><span data-t="childQ"></span><input id="kid" autocomplete="off"><span id="kidErr" class="fieldErr" hidden></span></label>
@@ -20,6 +21,18 @@
  <label><span data-t="checkSet"></span><select id="checkSel"><option value="0" data-t="ckOff">Off</option><option value="60">Every 1 minute</option><option value="120">Every 2 minutes</option><option value="180">Every 3 minutes</option><option value="240">Every 4 minutes</option><option value="300">Every 5 minutes</option></select></label>
  <label class="row"><input type="checkbox" id="useWeather"> <span data-t="weatherStep"></span></label>
  <label><span data-t="cityQ"></span><input id="city" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done"></label><p class="muted small" id="cityInfo"></p>
+ <div id="familyVoiceCard" class="cardSec">
+  <div class="cardSecHead"><b>🎙 Family Voice (optional)</b></div>
+  <p class="muted small cardSub">Hear a familiar voice at the start and between steps. Recordings stay strictly on this device.</p>
+  <div id="fvGreetRow" class="vcRow"></div>
+  <div id="fvPraiseRow" class="vcRow"></div>
+ </div>
+ <div id="caregiverCard" class="cardSec">
+  <div class="cardSecHead"><b>💬 Caregiver Check-In (optional)</b></div>
+  <label><span>Caregiver name</span><input id="cgName" autocomplete="off" autocapitalize="words" placeholder="e.g. Sarah or Mom"></label>
+  <label><span>Phone number or email</span><input id="cgContact" autocomplete="off" spellcheck="false" placeholder="Phone number or email"></label>
+  <p class="muted small cardSub">Stored only on this device. No account or cloud tracking.</p>
+ </div>
  <div class="subbox"><b data-t="subSec"></b><div id="subLine" class="muted"></div><a id="manageSub" target="_blank" rel="noopener" data-t="manage"></a></div>
  <p class="links"><a href="#" id="toAbout" data-t="about"></a></p>
 </section>
@@ -31,12 +44,30 @@
 <section id="launch" hidden><div id="lIcon" class="bigicon"></div><h2 id="lName"></h2><button id="lStart" class="big" data-t="tapStart"></button><p class="links"><a href="./" data-t="myR"></a></p></section>
 <section id="run" hidden>
  <div id="rname" class="muted"></div><div class="barw"><div id="bar"></div></div>
- <div id="step"></div><div id="status" class="muted"></div>
+ <div id="step"></div>
+ <div id="timerWrap" class="timerWrap" hidden aria-live="polite">
+  <svg class="timerRing" viewBox="0 0 120 120" width="120" height="120" aria-hidden="true">
+   <circle class="timerTrack" cx="60" cy="60" r="52"></circle>
+   <circle id="timerProg" class="timerProg" cx="60" cy="60" r="52" stroke-dasharray="326.73" stroke-dashoffset="0"></circle>
+  </svg>
+  <div class="timerCenter"><span id="timerText">0:00</span><span id="timerSub" class="timerSub"></span></div>
+ </div>
+ <div id="status" class="muted"></div>
  <button id="doneBtn" class="big" data-t="done"></button>
+ <a id="caregiverCheckinBtn" class="big checkinBtn" hidden></a>
  <button id="homeBtn" class="big homeBtn" hidden>🏠 Home</button>
  <div class="row3"><button data-c="back" data-t="back"></button><button data-c="repeat" data-t="repeat"></button><button data-c="pause" id="pauseBtn" data-t="pause"></button><button data-c="stop" data-t="stop"></button></div>
 </section>
-<section id="edit" hidden><button type="button" class="erBack backBtn">← <span data-t="backB">Back</span></button><label for="erName" class="muted small">✏️ Routine name</label><input id="erName" autocapitalize="sentences" placeholder="Routine name" aria-label="Routine name"><label><span data-t="doneBy"></span><input type="time" id="erDoneBy"></label><div id="erSteps"></div>
+<section id="edit" hidden><button type="button" class="erBack backBtn">← <span data-t="backB">Back</span></button><label for="erName" class="muted small">✏️ Routine name</label><input id="erName" autocapitalize="sentences" placeholder="Routine name" aria-label="Routine name"><label><span data-t="doneBy"></span><input type="time" id="erDoneBy"></label>
+ <div id="erSchedBox" class="cardSec schedCard">
+  <label class="row schedToggle"><input type="checkbox" id="erSchedOn"> <span><b>⏰ Start reminder</b></span></label>
+  <div id="erSchedOpts" hidden>
+   <label><span>Reminder time</span><input type="time" id="erSchedTime" value="07:00"></label>
+   <div id="erSchedDays" class="schedDays"></div>
+   <p id="erSchedWebNote" class="muted small cardSub" hidden>Scheduled alerts fire automatically in the DigiMaa iOS &amp; Android app.</p>
+  </div>
+ </div>
+ <div id="erSteps"></div>
  <div class="row erActions"><button id="erSave" class="primary" data-t="save"></button><button id="erCancel" data-t="cancel">Cancel</button></div>
  <div class="row"><button id="erHS" data-t="pin"></button><button id="erDel" data-t="del"></button></div>
  <button type="button" class="erBack backBtn">← <span data-t="backB">Back</span></button></section>
@@ -44,7 +75,7 @@
  <h2 data-t="subTitle"></h2><p data-t="subBody"></p>
  <button class="big" id="buyM" data-t="monthly"></button><button class="big" id="buyY" data-t="yearly"></button>
  <button id="trial" data-t="trial" hidden></button><button id="restore" data-t="restore"></button>
- <p class="muted small"><span id="payFine">Subscriptions renew automatically until cancelled in your App Store / Google Play account settings. Payment is charged to your store account at confirmation.</span> <a href="../privacy.html">Privacy</a> · <a href="../terms.html">Terms</a></p>
+ <p class="muted small"><span id="payFine">Subscriptions renew automatically until cancelled in your App Store / Google Play account settings. Payment is charged to your store account at confirmation.</span> <a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></p>
  <p class="links"><a href="#" class="toHome" data-t="later"></a></p>
 </section>
 <section id="bring" hidden>
@@ -54,12 +85,12 @@
  <p class="muted small" data-t="bringHelp"></p>
 </section>
 <section id="about" hidden>
- <h2>DigiMaa</h2><p>Version <span id="aboutVer">1.2.19</span></p><p>Published by <b>Net Zero Strategic, LLC</b>.</p>
+ <h2>DigiMaa</h2><p>Version <span id="aboutVer">1.3.0</span></p><p>Published by <b>Net Zero Strategic, LLC</b>.</p>
  <p>© 2026 Net Zero Strategic, LLC. All rights reserved.</p>
- <p><a href="../privacy.html" data-t="privacy"></a> · <a href="../terms.html" data-t="terms"></a></p>
+ <p><a href="privacy.html" data-t="privacy"></a> · <a href="terms.html" data-t="terms"></a></p>
  <p class="links"><a href="#" class="toHome">←</a></p>
 </section>
 </main><div id="sheet" class="sheet" hidden><div class="sheetIn" id="sheetIn"></div></div>
-<footer>© 2026 Net Zero Strategic, LLC · <span id="appVerLabel">v1.2.19</span></footer>
-<script src="i18n.js?v=1.2.19"></script><script src="i18n-ob.js?v=1.2.19"></script><script src="i18n-sub.js?v=1.2.19"></script><script src="i18n-ux.js?v=1.2.19"></script><script src="i18n-ux2.js?v=1.2.19"></script><script src="i18n-hs.js?v=1.2.19"></script><script src="i18n-nag.js?v=1.2.19"></script><script src="i18n-wx.js?v=1.2.19"></script><script src="i18n-v15.js?v=1.2.19"></script><script src="i18n-v16.js?v=1.2.19"></script><script src="subscription.js?v=1.2.19"></script><script src="speech.js?v=1.2.19"></script><script src="adapt.js?v=1.2.19"></script><script src="app.js?v=1.2.19"></script>
+<footer>© 2026 Net Zero Strategic, LLC · <span id="appVerLabel">v1.3.0</span></footer>
+<script src="i18n.js?v=1.3.0"></script><script src="i18n-ob.js?v=1.3.0"></script><script src="i18n-sub.js?v=1.3.0"></script><script src="i18n-ux.js?v=1.3.0"></script><script src="i18n-ux2.js?v=1.3.0"></script><script src="i18n-hs.js?v=1.3.0"></script><script src="i18n-nag.js?v=1.3.0"></script><script src="i18n-wx.js?v=1.3.0"></script><script src="i18n-v15.js?v=1.3.0"></script><script src="i18n-v16.js?v=1.3.0"></script><script src="subscription.js?v=1.3.0"></script><script src="voice-clips.js?v=1.3.0"></script><script src="speech.js?v=1.3.0"></script><script src="adapt.js?v=1.3.0"></script><script src="app.js?v=1.3.0"></script>
 </body></html>
