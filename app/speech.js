@@ -4,7 +4,8 @@ const NP=n=>NATIVE&&Cap.Plugins&&Cap.Plugins[n];
 const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:false,_gen:0,_cooldownUntil:0,_lastText:'',
  // o (optional): {voice, pitch, rate}. Reminders use the default voice; without o everything is as before.
  async speak(text,o){const id=++this._say;o=o||{};
-  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);
+  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);this._lastPartial=null;
+  if(NP('SpeechRecognition')&&(this._listening||this._starting)){try{await this._stopNative(NP('SpeechRecognition'))}catch(e){}}
   const cap=ms=>new Promise(res=>{const t=setTimeout(res,ms);return t});
   try{
    if(NP('TextToSpeech')){try{await Promise.race([NP('TextToSpeech').stop(),cap(800)])}catch(e){}
@@ -40,7 +41,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')this._on=false};
   this._rec=r;return true},
   // ---- native (app) listening: serialized restarts + strict echo/stale-session gating (v1.2.16 -> v1.2.18) ----
-  _q:Promise.resolve(),_want:false,_listening:false,_starting:false,_fails:0,_silenceFails:0,_rt:null,_dictating:false,
+  _q:Promise.resolve(),_want:false,_listening:false,_starting:false,_fails:0,_silenceFails:0,_rt:null,_dictating:false,_lastPartial:null,
   _sleep(ms){return new Promise(r=>setTimeout(r,ms))},
   _chain(fn){const run=this._q.then(fn,fn);this._q=run.catch(()=>{});return run},
   _tm(pr,ms,v){return Promise.race([Promise.resolve(pr).catch(()=>v),new Promise(r=>setTimeout(()=>r(v),ms))])},
@@ -50,25 +51,34 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
    this._listening=false},
   _later(ms){clearTimeout(this._rt);this._rt=setTimeout(()=>{this._rt=null;if(this._want&&!this._dictating&&!this._speaking)this.listen()},ms)},
   _backoff(){this._fails=Math.min(this._fails+1,5);return Math.min(4000,400*Math.pow(2,this._fails-1))},
-  _silenceBackoff(){this._silenceFails=Math.min(this._silenceFails+1,4);return Math.min(2500,1000+this._silenceFails*400)},
+  // v1.2.19: chimes are cleanly muted across silent restarts, so keep restart snappy (350ms) to avoid dead windows
+  _silenceBackoff(){this._silenceFails=Math.min(this._silenceFails+1,4);return 350},
+  _flushPartial(){const lp=this._lastPartial;this._lastPartial=null;clearTimeout(this._pt);
+   if(!lp||lp.g!==this._gen||!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
+   if(Date.now()-lp.at>1500)return;
+   this.onHeard&&this.onHeard(lp.m,lp.g)},
   _wire(p){if(this._l)return;this._l=true;
    p.addListener('partialResults',d=>{
     // v1.2.16+: NEVER accept results while speaking, paused, stopped, or during post-TTS cooldown
     if(!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
     const m=d.matches&&d.matches[0];if(!m||!/\S/.test(m))return;
     const g=this._gen;this._fails=0;this._silenceFails=0;clearTimeout(this._pt);
-    // v1.2.18: final results from Android onResults() dispatch immediately so "done" is never cut off
-    if(d.final===true){this.onHeard&&this.onHeard(m,g);return}
-    // Non-final interim partial: wait 1100 ms so the full phrase ("I am done") or final result arrives first
+    // v1.2.18+: final results from Android onResults() dispatch immediately so "done" is never cut off
+    if(d.final===true){this._lastPartial=null;this.onHeard&&this.onHeard(m,g);return}
+    // v1.2.19: track latest interim partial and use a crisp 400ms settle window (flushed if recognizer stops first)
+    this._lastPartial={m,g,at:Date.now()};
     this._pt=setTimeout(()=>{
      if(g!==this._gen||!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
-     this.onHeard&&this.onHeard(m,g)},1100)});
+     this._lastPartial=null;
+     this.onHeard&&this.onHeard(m,g)},400)});
    p.addListener('listeningState',d=>{if(d.status==='started'){this._listening=true;return}
     if(d.status==='stopped'){this._listening=false;
+     // v1.2.19: if an interim partial ("I'm done") arrived right before timeout/stop, flush it before restarting
+     if(this._lastPartial)this._flushPartial();
      if(this._want&&!this._dictating&&!this._starting&&!this._speaking){
       const err=String(d.error||'');
       const isSilence=/no speech|no match|timeout/i.test(err);
-      this._later(isSilence?this._silenceBackoff():500)}}})},
+      this._later(isSilence?this._silenceBackoff():400)}}})},
   async _startNative(myGen){
    const p=NP('SpeechRecognition');if(!p||!this._want||this._dictating||this._speaking||myGen!==this._gen)return;
    this._wire(p);
@@ -94,7 +104,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
    if(cool>0)await this._sleep(cool);
    if(!this._on||this._speaking||myGen!==this._gen)return;
    try{this._rec&&this._rec.start()}catch(e){}},
-  async pauseListening(){this._gen++;this._on=false;this._silenceFails=0;clearTimeout(this._pt);
+  async pauseListening(){this._gen++;this._on=false;this._silenceFails=0;this._lastPartial=null;clearTimeout(this._pt);
    const p=NP('SpeechRecognition');
    if(p){this._want=false;clearTimeout(this._rt);this._rt=null;await this._chain(()=>this._stopNative(p));return}
    try{this._rec&&this._rec.abort()}catch(e){}},

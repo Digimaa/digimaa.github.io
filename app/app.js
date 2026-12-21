@@ -1,5 +1,5 @@
 // DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © Net Zero Strategic, LLC
-const APP_VER='1.2.18';
+const APP_VER='1.2.19';
 // v1.2.17 (COSD-14): v1.0 is English-only. Set ENABLE_MULTI_LANG=true to bring back all 16 languages in v1.1.
 // All language packs, translations, TTS/voice maps stay in the i18n*.js files untouched.
 const ENABLE_MULTI_LANG=false;
@@ -119,25 +119,36 @@ function home(){if(isChildMode())return childHome();markParentDevice();syncHomeU
  $('kid').value=(!hasKids||isDefaultPersonName(curKidNm))?'':curKidNm;
  $('kid').placeholder=hasKids?(curKidNm||t('personDef',{n:1})||'Person 1'):'Add a person first';
  $('kid').classList.remove('inputErr');if($('kidErr')){$('kidErr').hidden=true;$('kidErr').textContent=''}
- $('praiseSel').value=setting('praise','every');$('checkSel').value=String(setting('checkin',120));$('tempSel').value=setting('tempUnit','auto');renderKids();$('useWeather').checked=setting('weather',true);renderCity();
- const R=allR();$('rlist').innerHTML='';
+ $('praiseSel').value=setting('praise','every');
+ const ckVal=String(setting('checkin',120));$('checkSel').value=['0','60','120','180','240','300'].includes(ckVal)?ckVal:'120';
+ $('tempSel').value=setting('tempUnit','auto');renderKids();$('useWeather').checked=setting('weather',true);renderCity();
+ const R=allR();
+ // v1.2.19: migrate any legacy routine without a kid owner to the first profile so it never leaks across profiles
+ if(hasKids){let mig=false;const firstKid=kAll[0].id;Object.values(R).forEach(r=>{if(r&&!r.kid){r.kid=firstKid;mig=true}});if(mig)LS.set('routines',R)}
+ const curR=hasKids?Object.values(R).filter(r=>r&&r.kid===activeKid()):[];
+ $('rlist').innerHTML='';
  if(!hasKids){
   $('newR').hidden=true;
   $('rlist').innerHTML=`<div class="emptyState" id="emptyProfiles"><p>No profiles created yet</p><button type="button" class="big" id="emptyAddKid">＋ ${esc(t('addKid'))}</button></div>`;
   $('emptyAddKid').onclick=()=>openAddPersonModal();
  }else{
   $('newR').hidden=false;
-  Object.values(R).filter(r=>!r.kid||r.kid===activeKid()).forEach(r=>{const d=document.createElement('div');d.className='rrow';
-   d.innerHTML=`<button class="rbtn" style="background:${r.color}">${r.emoji} ${esc(r.name)}</button><button class="s" title="edit">✏️</button><button class="s" title="Add to home screen" aria-label="Add ${esc(r.name)} to home screen">📲</button>`;
-   const b=d.querySelectorAll('button');b[0].onclick=()=>canRun()?start(r.id,'home'):show('paywall');b[1].onclick=()=>openEditor(r.id);b[2].onclick=()=>triggerAddToHomeScreen(r);
+  curR.forEach(r=>{const d=document.createElement('div');d.className='rrow';
+   d.innerHTML=`<button class="rbtn" style="background:${r.color}">${r.emoji} ${esc(r.name)}</button><button class="s" title="edit" aria-label="Edit ${esc(r.name)}">✏️</button><button class="s" title="Add to home screen" aria-label="Add ${esc(r.name)} to home screen">📲</button><button class="s delR" title="Delete" aria-label="Delete ${esc(r.name)}">🗑</button>`;
+   const b=d.querySelectorAll('button');b[0].onclick=()=>canRun()?start(r.id,'home'):show('paywall');b[1].onclick=()=>openEditor(r.id);b[2].onclick=()=>triggerAddToHomeScreen(r);b[3].onclick=()=>deleteRoutine(r);
    $('rlist').appendChild(d)});
  }
  renderSub();show('home');
- if(hasKids&&Object.keys(R).length&&!isChildMode()){let box=$('shareBox');if(!box){box=document.createElement('div');box.id='shareBox';box.className='shareBox';$('rlist').after(box)}
+ // v1.2.19: Show "Send to their phone" ONLY when the currently selected profile has at least 1 routine
+ if(hasKids&&curR.length>0&&!isChildMode()){let box=$('shareBox');if(!box){box=document.createElement('div');box.id='shareBox';box.className='shareBox';$('rlist').after(box)}
   box.innerHTML=`<button type="button" class="big" id="sendChildBtn">📤 ${esc(t('sendChild'))}</button>`+
    ((!NATIVE&&!isStandalone())?`<button type="button" id="copyCodeHome">📋 ${esc(t('copyCode'))}</button><p class="muted small">${esc(t('hsCheckUrl'))}</p>`:'');
   $('sendChildBtn').onclick=()=>sendToChild();const cc=$('copyCodeHome');if(cc)cc.onclick=copyRoutineCode}
  else{const box=$('shareBox');if(box)box.remove()}}
+async function deleteRoutine(r){if(!r||!r.id)return;
+ const q=`Delete '${r.name}' and all its steps?`;
+ if(!(await askYesNo(q,t('del'),t('noB'),true)))return;
+ const R=allR();delete R[r.id];saveR(R);home()}
 
 $('lang').onchange=()=>{const v=$('lang').value;if(!langOK(v))return home();L=v;LS.set('lang',L);home()};
 $('mode').onchange=()=>{LS.set('mode',$('mode').value);queueSyncUrl()};
@@ -148,7 +159,14 @@ function handleHomeKidName(commit){const inp=$('kid'),err=$('kidErr');if(!inp||!
  if(commit){const id=activeKid();const others=kids().filter(x=>x.id!==id);const nm=res.value||nextPersonName(others);setKidName(nm);const ch=document.querySelector('#kidBar [data-kid="'+id+'"]');if(ch)ch.textContent='👤 '+nm;else renderKids();queueSyncUrl()}}
 $('kid').oninput=()=>handleHomeKidName(false);
 $('kid').onchange=()=>handleHomeKidName(true);
-$('tempSel').onchange=()=>{LS.set('tempUnit',$('tempSel').value);queueSyncUrl()};$('praiseSel').onchange=()=>{LS.set('praise',$('praiseSel').value);queueSyncUrl()};$('checkSel').onchange=()=>{LS.set('checkin',+$('checkSel').value);queueSyncUrl()};$('useWeather').onchange=()=>{LS.set('weather',$('useWeather').checked);queueSyncUrl()};$('city').onchange=()=>setCity($('city').value);
+$('tempSel').onchange=()=>{LS.set('tempUnit',$('tempSel').value);queueSyncUrl()};$('praiseSel').onchange=()=>{LS.set('praise',$('praiseSel').value);queueSyncUrl()};$('checkSel').onchange=()=>{LS.set('checkin',+$('checkSel').value);queueSyncUrl()};$('useWeather').onchange=()=>{LS.set('weather',$('useWeather').checked);queueSyncUrl()};
+let _cityDeb=null,_cityReq=0;
+$('city').oninput=()=>{clearTimeout(_cityDeb);const v=($('city').value||'').trim();
+ if(!v){_cityDeb=setTimeout(()=>setCity(''),350);return}
+ // Auto-resolve 5-digit US ZIP codes or city/state names (>=3 chars, not partial 1-4 digit numbers)
+ if(/^\d{5}$/.test(v)||(v.length>=3&&!/^\d{1,4}$/.test(v))){_cityDeb=setTimeout(()=>setCity($('city').value),650)}};
+$('city').onchange=()=>{clearTimeout(_cityDeb);setCity($('city').value)};
+$('city').onkeydown=e=>{if(e.key==='Enter'){clearTimeout(_cityDeb);setCity($('city').value)}};
 $('newR').onclick=()=>{markParentDevice();canCreate()?startWizard(true):show('paywall')};
 function nextPersonName(k){const used=new Set((k||[]).map(x=>(x.name||'').trim().toLowerCase()));let n=1;while(used.has(String(t('personDef',{n})||'Person '+n).toLowerCase()))n++;return t('personDef',{n})||('Person '+n)}
 function ensureKidNamed(id){const k=kids();if(!k.length){const x={id:'k1',name:nextPersonName([])};LS.set('kids',[x]);LS.set('kidActive','k1');return x}const x=k.find(y=>y.id===id)||k[0];if(x&&!(x.name||'').trim()){x.name=nextPersonName(k);LS.set('kids',k)}return x}
@@ -175,7 +193,15 @@ function renderKids(){const k=kids(),a=activeKid(),bar=$('kidBar'),hasR=Object.k
   d.onclick=async()=>{const id=activeKid(),nm=kidName(id)||nextPersonName(k);
    if(!(await askYesNo(t('delKidQ',{n:nm}),t('del'),t('noB'),true)))return;
    const k2=kids().filter(x=>x.id!==id);LS.set('kids',k2);LS.set('kidActive',k2.length?k2[0].id:'');
-   const R=allR();Object.keys(R).forEach(rid=>{if(R[rid]&&(R[rid].kid===id||(!k2.length&&!R[rid].kid)))delete R[rid]});saveR(R);home()}}
+   const R=allR();Object.keys(R).forEach(rid=>{if(R[rid]&&(R[rid].kid===id||(!k2.length&&!R[rid].kid)))delete R[rid]});
+   if(!k2.length){
+    // v1.2.19: reset profile-related settings to clean defaults when the last remaining profile is deleted
+    LS.set('mode','touch');LS.set('tempUnit','auto');LS.set('praise','every');LS.set('checkin',120);
+    LS.set('weather',true);LS.set('city',null);LS.set('country',null);LS.set('shareIds',null);
+    TEMP_C=null;WX=null;clearTimeout(_cityDeb);_cityReq++;
+    if($('city'))$('city').value='';
+   }
+   saveR(R);home()}}
  $('addKid').onclick=()=>openAddPersonModal()}
 // ---------- subscription status (home page only; never touches a running routine) ----------
 const fmtD=ms=>new Intl.DateTimeFormat(L,{dateStyle:'medium'}).format(new Date(ms));
@@ -210,7 +236,7 @@ function makeRoutine(type,items){const s=S();return {id:'r'+Date.now().toString(
  steps:items.filter(x=>x.on&&(x.weather?setting('weather',true):true)).map(x=>{const y=clone(x);delete y.on;return y})}}
 function quickStart(){const r=makeRoutine('morning',template('morning'));const R=allR();R[r.id]=r;saveR(R);if(!SUB.hasAccess()&&Object.keys(R).length>1)return show('paywall');start(r.id)}
 function micBtn(input){if(!(NATIVE||window.SpeechRecognition||window.webkitSpeechRecognition))return '';return `<button class="mic" data-for="${input}">🎤</button>`}
-function wireMics(){document.querySelectorAll('#obBody .mic').forEach(b=>b.onclick=async()=>{b.disabled=true;const v=await Speech.dictate(S().tts);b.disabled=false;if(v){const i=$(b.dataset.for);i.value=b.dataset.for==='rnIn'?capFirst(v.trim()):v;i.dispatchEvent(new Event('input'));if(b.dataset.for==='ownIn')$('ownAdd').click()}})}
+function wireMics(){document.querySelectorAll('#obBody .mic').forEach(b=>b.onclick=async()=>{b.disabled=true;const v=await Speech.dictate(S().tts);b.disabled=false;if(v){const i=$(b.dataset.for);i.value=(b.dataset.for==='rnIn'||b.dataset.for==='ownIn')?capFirst(v.trim()):v;i.dispatchEvent(new Event('input'));if(b.dataset.for==='ownIn')$('ownAdd').click()}})}
 const dayNames=()=>[...Array(7)].map((_,d)=>new Intl.DateTimeFormat(L,{weekday:'short'}).format(new Date(2024,0,7+d)));
 const tag=x=>[x.wait?Math.round(x.wait/60)+' '+t('minutes')+(x.nag?' 🔔':''):'',x.days?x.days.map(d=>dayNames()[d]).join(' '):''].filter(Boolean).join(' · ');
 function renderOb(){const B=$('obBody'),p=wiz.page,s=S();applyLang();
@@ -226,12 +252,12 @@ function renderOb(){const B=$('obBody'),p=wiz.page,s=S();applyLang();
  else if(p==='steps'){const on=wiz.items.filter(x=>x.on).length;
   B.innerHTML=`<div class="q">${esc(t('stepsQ'))}</div><p class="muted small">${esc(t('dragHint'))} · ✓ ${on}</p><ul class="slist" id="slist">`+
    wiz.items.map((x,n)=>`<li class="srow ${x.on?'on':'off'}" data-n="${n}"><span class="h" aria-label="drag">☰</span><span class="e">${x.emoji}</span><button class="tx" data-tg="${n}">${esc(x.weather?t('weatherStep'):x.text)}<br><span class="tag">${esc(tag(x))}</span></button><button class="mv" data-ex="${n}" aria-label="more">⏱</button><span style="display:flex;flex-direction:column"><button class="mv" data-u="${n}" aria-label="up">↑</button><button class="mv" data-d="${n}" aria-label="down">↓</button></span><button class="ck" data-tg="${n}">${x.on?'✓':'+'}</button></li>`).join('')+
-   `</ul><div class="inrow"><input id="ownIn" placeholder="${esc(t('addOwn'))}"><button id="ownAdd">＋</button>${micBtn('ownIn')}</div>`;
+   `</ul><div class="inrow"><input id="ownIn" autocapitalize="sentences" placeholder="${esc(t('addOwn'))}"><button id="ownAdd">＋</button>${micBtn('ownIn')}</div>`;
   B.querySelectorAll('[data-tg]').forEach(b=>b.onclick=()=>{const x=wiz.items[b.dataset.tg];x.on=!x.on;renderOb()});
   B.querySelectorAll('[data-ex]').forEach(b=>b.onclick=()=>openSheet(wiz.items[b.dataset.ex]));
   const mv=(n,d)=>{const m=n+d;if(m<0||m>=wiz.items.length)return;[wiz.items[n],wiz.items[m]]=[wiz.items[m],wiz.items[n]];renderOb()};
   B.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>mv(+b.dataset.u,-1));B.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>mv(+b.dataset.d,1));
-  const add=()=>{const v=$('ownIn').value.trim();if(v){wiz.items.push({text:v,emoji:'⭐',on:true});renderOb();$('ownIn').focus()}};$('ownAdd').onclick=add;$('ownIn').onkeydown=e=>{if(e.key==='Enter')add()};
+  const add=()=>{const v=capFirst($('ownIn').value.trim());if(v){wiz.items.push({text:v,emoji:'⭐',on:true});renderOb();$('ownIn').focus()}};$('ownAdd').onclick=add;$('ownIn').onkeydown=e=>{if(e.key==='Enter')add()};
   wireDrag($('slist'));wireMics()}
  else if(p==='look'){const r=wiz.draft;B.innerHTML=`<div class="q">${esc(t('lookQ'))}</div><div class="bigicon" style="background:${r.color}">${r.emoji}</div>
   <div class="inrow"><input id="rnIn" autocapitalize="sentences" value="${esc(r.name)}" aria-label="${esc(t('rName'))}">${micBtn('rnIn')}</div>
@@ -287,13 +313,13 @@ function cStep(x){if(typeof x==='string')return x;if(x&&x.weather)return{w:1};co
 function xStep(x){if(typeof x==='string')return{text:x};if(x&&x.w)return{weather:true};const o={text:x.t||x.text||''};if(x.e||x.emoji)o.emoji=x.e||x.emoji;if(x.s||x.wait)o.wait=x.s||x.wait;if(x.a!=null||x.auto!=null)o.auto=x.a!=null?(x.a===1?true:x.a):x.auto;if(x.d||x.days)o.days=x.d||x.days;if(x.g||x.nag)o.nag=true;return o}
 function cRoutine(r){return{i:r.id,n:r.name,e:r.emoji,c:r.color,l:r.lang||L,k:r.kid,m:r.calm?1:0,b:r.doneBy||'',s:(r.steps||[]).map(cStep)}}
 function xRoutine(o){if(!o)return null;if(o.id&&o.steps)return o;return{id:o.i||o.id,name:o.n||o.name,emoji:o.e||o.emoji||'⭐',color:o.c||o.color||'#4f46e5',lang:o.l||o.lang||L,kid:o.k||o.kid,calm:!!(o.m||o.calm),doneBy:o.b||o.doneBy||'',steps:(o.s||o.steps||[]).map(xStep)}}
-// v1.2.15: a shared link carries ALL of the selected person's current routines (no deleted ones, no duplicates)
+// v1.2.19: a shared link carries ONLY the selected person's own routines (never leaking other profiles' routines)
 function shareRoutines(r){const R=allR();let kid=null;try{kid=(r&&r.kid)||activeKid()}catch(e){}
- const list=Object.values(R).filter(x=>x&&x.steps&&x.steps.length&&(!x.kid||!kid||x.kid===kid));
- if(r&&r.steps&&!list.some(x=>x.id===r.id))list.unshift(r);
+ const list=Object.values(R).filter(x=>x&&x.steps&&x.steps.length&&(kid?x.kid===kid:!x.kid));
+ if(r&&r.steps&&r.steps.length&&(!kid||!r.kid||r.kid===kid)&&!list.some(x=>x.id===r.id))list.unshift(r);
  const seen=new Set(),out=[];list.forEach(x=>{const k=(x.name||'')+'|'+JSON.stringify(x.steps);if(seen.has(k)||seen.has('#'+x.id))return;seen.add(k);seen.add('#'+x.id);out.push(x)});return out}
 function packSetup(r,withList){let kn='';try{kn=kidName(r.kid||activeKid())}catch(e){}
- const o=packSetup0(r,kn);if(withList){const rs=shareRoutines(r);if(rs.length>1||(rs[0]&&rs[0].id!==r.id))o.rs=rs.map(cRoutine)}return o}
+ const o=packSetup0(r,kn);if(withList){const rs=shareRoutines(r);if(rs.length)o.rs=rs.map(cRoutine)}return o}
 function packSetup0(r,kn){
  return{v:1,r:cRoutine(r),k:kn,m:setting('mode','touch'),l:L,u:setting('tempUnit','auto'),p:setting('praise','every'),c:setting('checkin',120),w:setting('weather',true)?1:0,d:setting('device',wiz.device||null),y:setting('country',null),ct:cityPack()}}
 function unpackSetup(data){if(!data)return null;data=Object.assign({},data);if(data.r)data.r=xRoutine(data.r);if(Array.isArray(data.rs))data.rs=data.rs.map(xRoutine).filter(x=>x&&x.id);
@@ -315,6 +341,7 @@ async function decodePackAny(s){if(!s)return null;if(s.charAt(0)==='z'){try{
 async function extractPack(url){try{const u=new URL(url,location.origin);let data=null,id=u.searchParams.get('r');
   let share=u.searchParams.get('share')==='1';
   const child=u.searchParams.get('child')==='1';
+  const single=u.searchParams.get('single')==='1';
   const dq=u.searchParams.get('d');if(dq)data=await decodePackAny(dq);
   // Legacy: packed payload in #d= / #r= (iMessage strips hash — kept for Safari / in-place open)
   if(!data&&u.hash){const h=u.hash.charAt(0)==='#'?u.hash.slice(1):u.hash;let dv=null,hv=null;
@@ -325,7 +352,7 @@ async function extractPack(url){try{const u=new URL(url,location.origin);let dat
    if(dv){try{data=await decodePackAny(decodeURIComponent(dv))}catch(e){data=await decodePackAny(dv)}}}
   if(!id&&data&&data.r)id=data.r.id;
   if(data&&data.r)share=true; // any packed routine → force-import path
-  return{id,data,share,child}}catch(e){return{id:null,data:null,share:false,child:false}}}
+  return{id,data,share,child,single}}catch(e){return{id:null,data:null,share:false,child:false,single:false}}}
 function launchUrl(r){const d=encodePack(packSetup(r)),id=encodeURIComponent(r.id);
   return location.origin+location.pathname+'?r='+id+'&d='+d}
 // child=1 FIRST so truncated iOS home-screen URLs still force child mode in that storage
@@ -334,6 +361,12 @@ function childPinUrl(r,packed){r=r||primaryRoutine();const base=location.origin+
   // Prefer the parent's compressed pack (short URL → iOS pins it intact)
   const d=packed||LS.get('pin_'+r.id,null)||encodePack(packSetup(r,true));
   return base+'?child=1&share=1&r='+encodeURIComponent(r.id)+'&d='+encodeURIComponent(d)}
+// v1.2.19: individual routine home-screen install URL targets ONLY that single routine (never opens all routines)
+function singlePinUrl(r){const base=location.origin+location.pathname;
+  if(!r)return base;
+  const d=encodePack(packSetup(r,false));
+  const pre=(isChildMode()||LS.get('seenShare',false))?'child=1&share=1&':'';
+  return base+'?'+pre+'single=1&r='+encodeURIComponent(r.id)+'&d='+encodeURIComponent(d)}
 const PUBLIC_BASE='https://digimaa.app/';
 function shareChildUrl(r,packed){r=r||primaryRoutine();if(!r)return PUBLIC_BASE+'?child=1';
   const d=packed||encodePack(packSetup(r));
@@ -356,7 +389,7 @@ async function sendToChild(r){markParentDevice();r=resolveShareRoutine(r);if(!r)
   if(navigator.clipboard&&navigator.clipboard.writeText){try{await navigator.clipboard.writeText(url);done();return}catch(e){}}
   const ta=document.createElement('textarea');ta.value=url;document.body.appendChild(ta);ta.select();try{document.execCommand('copy')}catch(e){}ta.remove();done()}
 function primaryRoutine(){const R=allR();let kid=null;try{kid=activeKid()}catch(e){}
-  const list=Object.values(R).filter(r=>!r.kid||!kid||r.kid===kid);return list[0]||Object.values(R)[0]||null}
+  const list=Object.values(R).filter(r=>r&&(kid?r.kid===kid:!r.kid));return list[0]||null}
 function pinUrlKeep(r){try{const u=new URL(location.href);return !!r&&u.searchParams.get('child')==='1'&&u.searchParams.get('r')===r.id&&!!u.searchParams.get('d')}catch(e){return false}}
 function syncHomeUrl(r){if(NATIVE||isStandalone())return;r=r||primaryRoutine();
  if(!r){if(!/\?r=/.test(location.search)&&!/#d=/.test(location.hash))return;history.replaceState(null,'',location.pathname);setHeadFor(null);return}
@@ -367,14 +400,19 @@ function syncHomeUrl(r){if(NATIVE||isStandalone())return;r=r||primaryRoutine();
  if(location.href!==url)history.replaceState(null,'',url);setHeadFor(r)}
 function iconDataUrl(r,size=180){const c=document.createElement('canvas');c.width=c.height=size;const g=c.getContext('2d');g.fillStyle=r.color||'#4f46e5';g.fillRect(0,0,size,size);
  g.font=`${size*.6}px serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(r.emoji||'⭐',size/2,size*.55);return c.toDataURL('image/png')}
-function setHeadFor(r){document.title=r?r.name:'DigiMaa';if($('appTitle'))$('appTitle').content=r?r.name:'DigiMaa';
- if($('touchIcon'))$('touchIcon').href=r?iconDataUrl(r,180):'icon-192.png';
+function setHeadFor(r,opts){opts=opts||{};const isAll=!!opts.all,isSingle=!!opts.single;
+ document.title=(!isAll&&r)?r.name:'DigiMaa';if($('appTitle'))$('appTitle').content=(!isAll&&r)?r.name:'DigiMaa';
+ if($('touchIcon'))$('touchIcon').href=(!isAll&&r)?iconDataUrl(r,180):'icon-192.png';
  if(IOS_UA){ensureStaticManifest();return}
  let man=$('manifest');if(!man){man=document.createElement('link');man.rel='manifest';man.id='manifest';document.head.appendChild(man)}
+ if(isAll){const first=sharedList()[0]||primaryRoutine();
+  if(!first){man.href='manifest.webmanifest';return}
+  const d=LS.get('pin_'+first.id,null)||encodePack(packSetup(first,true));
+  man.href=`manifest.webmanifest?all=1&ch=1&r=${encodeURIComponent(first.id)}&d=${encodeURIComponent(d)}`;return}
  if(!r){man.href='manifest.webmanifest';return}
- const d=encodePack(packSetup(r));
- man.href=`manifest.webmanifest?${(isChildMode()||LS.get('seenShare',false))?'ch=1&':''}r=${encodeURIComponent(r.id)}&n=${encodeURIComponent(r.name)}&e=${encodeURIComponent(r.emoji||'⭐')}&c=${encodeURIComponent(r.color||'#4f46e5')}&d=${d}`}
-function importSetup(data,id,asChild){if(!data||!data.r)return false;data=unpackSetup(data);const rid=id||data.r.id;if(!rid)return false;
+ const d=encodePack(packSetup(r,false));
+ man.href=`manifest.webmanifest?${(isChildMode()||LS.get('seenShare',false))?'ch=1&':''}${isSingle?'single=1&':''}r=${encodeURIComponent(r.id)}&n=${encodeURIComponent(r.name)}&e=${encodeURIComponent(r.emoji||'⭐')}&c=${encodeURIComponent(r.color||'#4f46e5')}&d=${encodeURIComponent(d)}`}
+function importSetup(data,id,asChild,opts){opts=opts||{};if(!data||!data.r)return false;data=unpackSetup(data);const rid=id||data.r.id;if(!rid)return false;
   if(data.lang&&langOK(data.lang)){L=data.lang;LS.set('lang',L)} // hidden/unknown language codes in shared links: stay in English
   if(data.mode)LS.set('mode',data.mode);if(data.tempUnit)LS.set('tempUnit',data.tempUnit);if(data.praise)LS.set('praise',data.praise);
   if(data.checkin!=null)LS.set('checkin',data.checkin);if(data.weather!=null)LS.set('weather',!!data.weather);
@@ -389,7 +427,10 @@ function importSetup(data,id,asChild){if(!data||!data.r)return false;data=unpack
    data.rs.forEach(x=>{if(!x||!x.id)return;ids.add(x.id);if(x.id===rid)return;const y=clone(x);y.fromShare=true;if(data.kidName)y.kid=kidId;R[x.id]=y});
    Object.keys(R).forEach(k=>{if(!ids.has(k)&&R[k]&&R[k].fromShare)delete R[k]});
    LS.set('shareIds',[...ids])}
-  else if(R[rid]&&R[rid].fromShare){const s=LS.get('shareIds',null);if(Array.isArray(s)&&!s.includes(rid)){s.push(rid);LS.set('shareIds',s)}}
+  else if(R[rid]&&R[rid].fromShare&&!opts.single){
+   Object.keys(R).forEach(k=>{if(k!==rid&&R[k]&&R[k].fromShare)delete R[k]});
+   LS.set('shareIds',[rid])}
+  else if(R[rid]&&R[rid].fromShare&&opts.single){const s=LS.get('shareIds',null);if(!Array.isArray(s)||!s.length)LS.set('shareIds',[rid]);else if(!s.includes(rid)){s.push(rid);LS.set('shareIds',s)}}
   saveR(R);return true}
 function sharedList(){const R=allR(),s=LS.get('shareIds',null);let list=Object.values(R).filter(Boolean);
  if(Array.isArray(s)&&s.length){const f=s.map(id=>R[id]).filter(Boolean);if(f.length)list=f}
@@ -435,13 +476,13 @@ function openHomeScreenModal(r,opts){opts=opts||{};const isAll=!!opts.all;
  if($('hsModalInstall'))$('hsModalInstall').onclick=async()=>{if(!deferredPrompt)return;deferredPrompt.prompt();try{await deferredPrompt.userChoice}catch(e){}deferredPrompt=null;close()}}
 async function triggerAddToHomeScreen(r,opts){opts=opts||{};const isAll=!!opts.all;
  if(!isAll&&r){
-  setHeadFor(r);
-  if(!NATIVE){const pinChild=isChildMode();if(!(pinChild&&pinUrlKeep(r)))history.replaceState(null,'',pinChild?childPinUrl(r):launchUrl(r))}
+  setHeadFor(r,{single:true});
+  if(!NATIVE){history.replaceState(null,'',singlePinUrl(r))}
   if(PLATFORM==='android'&&NP('RoutineShortcuts')){
    try{await NP('RoutineShortcuts').pin({id:r.id,label:r.name,emoji:r.emoji,color:r.color});return}
    catch(e){openHomeScreenModal(r,{all:false});return}}
  }else if(isAll){
-  document.title='DigiMaa';const at=$('appTitle');if(at)at.content='DigiMaa';
+  setHeadFor(null,{all:true});
   const first=sharedList()[0];if(!NATIVE&&first)history.replaceState(null,'',childPinUrl(first));
  }
  if(!NATIVE&&deferredPrompt){
@@ -484,8 +525,8 @@ function renderHS(B,r){const dev=setting('device',wiz.device||(IOS_UA?'ios':'and
  if($('sendChildHS'))$('sendChildHS').onclick=()=>sendToChild(r);
  $('openR').onclick=()=>{if(!canRun())return show('paywall');if(isChildMode())return childHome();start(r.id,'ob')}}
 // ---------- launching straight into a routine ----------
-async function routeLaunch(url){const{id,data,share,child}=await extractPack(url);
- try{const dq=new URL(url,location.origin).searchParams.get('d');const pid=id||(data&&data.r&&data.r.id);if(dq&&pid&&data&&data.r&&dq.length<4000)LS.set('pin_'+pid,dq)}catch(e){}
+async function routeLaunch(url){const{id,data,share,child,single}=await extractPack(url);
+ try{const dq=new URL(url,location.origin).searchParams.get('d');const pid=id||(data&&data.r&&data.r.id);if(!single&&dq&&pid&&data&&data.r&&dq.length<4000)LS.set('pin_'+pid,dq)}catch(e){}
  // Standalone child icon whose link carried nothing usable → friendly message, never paste
  if((child||share)&&!(data&&data.r)&&!Object.keys(allR()).length&&(NATIVE||isStandalone())){enableChildMode();showAskResend();return true}
  // child=1 alone (e.g. truncated pin) still forces child mode in THIS storage profile
@@ -498,13 +539,18 @@ async function routeLaunch(url){const{id,data,share,child}=await extractPack(url
   if(share||child){ // parent→child / packed link: always import (ask if something different already exists)
    const ex=allR()[rid];const different=ex&&JSON.stringify(ex.steps)!==JSON.stringify((data.r.steps||[]));
    if(ex&&different&&!confirm(t('loadFromParent'))){if(wantChild){enableChildMode();if(ex){ex.fromShare=true;const R=allR();R[rid]=ex;saveR(R)}}}
-   else imported=!!importSetup(data,rid,wantChild);
-  }else if(empty||!allR()[rid])imported=!!importSetup(data,rid,false)}
+   else imported=!!importSetup(data,rid,wantChild,{single});
+  }else if(empty||!allR()[rid])imported=!!importSetup(data,rid,false,{single})}
  if(wantChild)enableChildMode();
  const r=allR()[rid];if(!r)return false;
  if(imported||share)try{sessionStorage.setItem('dmShareImport',rid)}catch(e){}
  if(!canRun()){show('paywall');return true}
- // v1.2.18: Shared links ALWAYS open directly on the simpler routines page (Simple mode) — never the intermediate setup page
+ // v1.2.19: Individual routine Home Screen icon (?single=1) opens straight into that single routine!
+ if(single){
+  if(wantChild)enableChildMode();
+  setHeadFor(r,{single:true});
+  start(rid,isChildMode()?'childHome':'home');return true}
+ // v1.2.18+: Shared links ALWAYS open directly on the simpler routines page (Simple mode) — never the intermediate setup page
  if(share||child||imported||!!data||isChildMode()){
   enableChildMode();
   if(!NATIVE&&!pinUrlKeep(r))history.replaceState(null,'',childPinUrl(r));
@@ -530,8 +576,11 @@ async function findCity(name){const q=String(name||'').trim().slice(0,80);if(q.l
  return okCity(c)?c:null}
 function renderCity(msg){const c=setting('city',null),inp=$('city'),info=$('cityInfo');if(!inp||!info)return;if(document.activeElement!==inp)inp.value=okCity(c)?c.name:'';
  info.textContent=msg||(okCity(c)?t('cityFound',{c:c.label||c.name}):t('cityHelp'))}
-async function setCity(v){v=String(v||'').trim();if(!v){LS.set('city',null);TEMP_C=null;WX=null;renderCity();queueSyncUrl();return}
- renderCity('…');let c=null;try{c=await findCity(v)}catch(e){return renderCity(t('cityErr'))}
+async function setCity(v){v=String(v||'').trim();const reqId=++_cityReq;
+ if(!v){LS.set('city',null);TEMP_C=null;WX=null;renderCity();queueSyncUrl();return}
+ const cur=setting('city',null);if(okCity(cur)&&cur.name.toLowerCase()===v.toLowerCase()){renderCity();return}
+ renderCity('…');let c=null;try{c=await findCity(v)}catch(e){if(reqId!==_cityReq)return;return renderCity(t('cityErr'))}
+ if(reqId!==_cityReq)return;
  if(!c)return renderCity(t('cityNone'));LS.set('city',c);if(c.cc)LS.set('country',c.cc);TEMP_C=null;WX=null;renderCity();queueSyncUrl();getWeather()}
 // Forecast for the parent's city (cached 1 h). Cold → jacket, rain → raincoat/umbrella, hot → light clothes, sunscreen, water.
 let WX=null; // {at,key,t,tmax,rain}
@@ -547,10 +596,11 @@ function getWeather(){const c=setting('city',null);if(!setting('weather',true)||
 let R=null,RS=null,steps=[],i=0,active=false,paused=false,voice=false,tm=[],check,run=0;
 function weatherText(){if(!RS)return '';const w=WX;
  if(!w)return RS.wNone||I18N.en.wNone||"Check the weather outside — grab a jacket if it's cool!";
- const deg=c=>Math.round(useF()?c*9/5+32:c),parts=[];
- if(w.t<10)parts.push(RS.wCold.replace('{t}',deg(w.t)));else if(w.t<18.3)parts.push(RS.wMild.replace('{t}',deg(w.t)));else if(w.tmax>=28)parts.push(RS.wHot.replace('{t}',deg(w.tmax)));
+ const f=useF(),unit=f?'Fahrenheit':'Celsius',deg=c=>Math.round(f?c*9/5+32:c),parts=[];
+ const fmt=(tpl,c)=>String(tpl||'').replace('{t}',String(deg(c))).replace(/\bdegrees\b(?!\s+(?:Fahrenheit|Celsius)\b)/i,'degrees '+unit);
+ if(w.t<10)parts.push(fmt(RS.wCold,w.t));else if(w.t<18.3)parts.push(fmt(RS.wMild,w.t));else if(w.tmax>=28)parts.push(fmt(RS.wHot,w.tmax));
  if(w.rain)parts.push(RS.wRain);
- if(!parts.length)return (RS.wNice||"It's {t} degrees outside — pleasant weather, no jacket needed!").replace('{t}',deg(w.t));
+ if(!parts.length)return fmt(RS.wNice||"It's {t} degrees outside — pleasant weather, no jacket needed!",w.t);
  return parts.join(' ')} // cold < 10 °C (50 °F), light jacket < 18.3 °C (65 °F), hot ≥ 28 °C (82 °F)
 const T=x=>typeof x==='string'?x:x.weather?weatherText():x.text;
 const later=(ms,f)=>{const r=run;tm.push(setTimeout(()=>{if(active&&!paused&&r===run)f()},ms))};
@@ -699,34 +749,49 @@ function nudge(text,kind){const me=i,r=run;try{if(kind==='nag')Chime.random();el
  later(1100,()=>{if(i===me&&r===run)say(withName(text))})}
 const nagOn=x=>!!(x&&typeof x==='object'&&+x.wait>0&&x.nag&&!x._sh&&!x._shExit);
 const NAG_GAP=[10000,20000];
-function startNag(me,r){clearTimeout(check);const x=steps[me];let lastJ=-1;
- const over=()=>{if(i!==me||r!==run||!active)return;
+let stepTimer={idx:-1,startedAt:0,remainingMs:0,nagActive:false};
+function resetStepTimer(){stepTimer={idx:-1,startedAt:0,remainingMs:0,nagActive:false}}
+function pauseStepTimer(){if(stepTimer.idx===i&&!stepTimer.nagActive&&stepTimer.startedAt>0){
+ stepTimer.remainingMs=Math.max(0,stepTimer.remainingMs-(Date.now()-stepTimer.startedAt));
+ stepTimer.startedAt=0;
+ if(stepTimer.remainingMs===0&&nagOn(steps[i]))stepTimer.nagActive=true}}
+function startNag(me,r,delayFirst){clearTimeout(check);stepTimer.idx=me;stepTimer.remainingMs=0;stepTimer.nagActive=true;stepTimer.startedAt=0;
+ const x=steps[me];let lastJ=-1;
+ const gap=()=>NAG_GAP[0]+Math.floor(Math.random()*(NAG_GAP[1]-NAG_GAP[0]+1));
+ const over=()=>{if(i!==me||r!==run||!active||paused)return;
   const V=NS('nNag')||[];let j=0;do{j=Math.floor(Math.random()*V.length)}while(V.length>1&&j===lastJ);lastJ=j;
   nudge(nagFill(V[j],x),'nag');
-  later(NAG_GAP[0]+Math.floor(Math.random()*(NAG_GAP[1]-NAG_GAP[0]+1)),over)};
- over()}
-async function step(intro){clr();run++;greetingPhase=false;if(i>=steps.length)return finish();
+  later(gap(),over)};
+ if(delayFirst)later(gap(),over);else over()}
+async function step(intro,isResume){clr();run++;greetingPhase=false;if(i>=steps.length)return finish();
  const x=steps[i],me=i,r=run;
+ if(!isResume||stepTimer.idx!==me){stepTimer={idx:me,startedAt:0,remainingMs:(typeof x==='object'&&+x.wait>0)?(+x.wait)*1000:0,nagActive:false}}
  if(x&&x.weather&&!WX&&okCity(setting('city',null))){try{await Promise.race([getWeather(),new Promise(res=>setTimeout(res,2000))])}catch(e){}if(i!==me||r!==run||!active||paused)return}
  const txt=T(x)||'…',ad=typeof x==='object'&&x.auto===true&&!nagOn(x);$('step').textContent=txt;$('status').textContent='';bar();doneUI(x);adaptStart(x);
  if(x._sh)return runShower(me,r,intro);
  await say((intro?intro+' ':'')+(ad?txt:stepPrompt(txt)));if(i!==me||r!==run||!active||paused)return;
  if(x._shExit)return shExitLoop(me,r);
- if(nagOn(x))later(x.wait*1000,()=>{if(i===me&&r===run&&active&&!paused)startNag(me,r)}); // time is up → remind until Done (v1.2.12)
- else if(typeof x==='object'&&x.wait>0&&x.auto)later(x.wait*1000,()=>{if(i===me&&r===run&&active&&!paused)next()});arm()}
+ if(nagOn(x)){
+  // v1.2.19: if resuming after timer elapsed / nag was active, re-arm the reminder loop immediately!
+  if(isResume&&(stepTimer.nagActive||stepTimer.remainingMs<=0)){startNag(me,r,true)}
+  else{stepTimer.startedAt=Date.now();later(stepTimer.remainingMs,()=>{if(i===me&&r===run&&active&&!paused){stepTimer.remainingMs=0;stepTimer.nagActive=true;startNag(me,r,false)}})}
+ }else if(typeof x==='object'&&x.wait>0&&x.auto){
+  stepTimer.startedAt=Date.now();later(Math.max(1000,stepTimer.remainingMs),()=>{if(i===me&&r===run&&active&&!paused)next()});
+ }
+ arm()}
 // v1.2.15: clearer step wording. Voice: "Clear your desk, and once you are done, say 'I am done'." Touch: "…, and then press Done."
 function stepPrompt(s){s=String(s||'').trim().replace(/[\s.!?。！？।…]+$/u,'');const tpl=voice?RS.vStep:RS.tStep;
  if(!tpl)return s+'. '+(voice?RS.sayDone:RS.pressDone);
  return tpl.split('{s}').join(s).split('{b}').join(RS.done||'Done')}
 function arm(){clearTimeout(check);const ms=checkMs();if(!ms)return;check=setTimeout(()=>{if(active&&!paused&&i<steps.length){nudge(RS.still.replace('{s}',T(steps[i]))+' '+(voice?RS.sayDone:RS.pressDone));arm()}},ms)}
-function next(){if(!active||paused)return;clr();
+function next(){if(!active||paused)return;clr();resetStepTimer();
  // During greeting, Done means "start step 1" — do not increment past it (was skipping first step)
  if(greetingPhase){greetingPhase=false;i=0;return step(RS.first)}
  i++;if(i>=steps.length)return finish();
  const pm=setting('praise','every'),give=pm==='every'||(pm==='some'&&i%3===0);const p=give?pick(R.calm?RS.calm:RS.praise):'';
  step((p+(i===steps.length-1&&pm!=='end'?' '+RS.last:'')+pace()).trim())}
 async function finish(){clr();$('bar').style.width='100%';$('step').textContent=R.calm?'🌙':'🎉';active=false;finished=true;finishUI(true);await Speech.pauseListening();await Speech.speak(R.calm?RS.night:RS.finish);releaseWake()}
-async function stop(){if(typeof Adapt!=='undefined')Adapt.abandon();active=false;run++;clr();await Speech.pauseListening();Speech.stopSpeaking();await Speech.speak(RS.stopped);releaseWake();scrubSendButtons();home()}
+async function stop(){if(typeof Adapt!=='undefined')Adapt.abandon();active=false;run++;clr();resetStepTimer();await Speech.pauseListening();Speech.stopSpeaking();await Speech.speak(RS.stopped);releaseWake();scrubSendButtons();home()}
 // v1.2.15: "I am not done" must never count as done. A "not / not yet" word anywhere wins; otherwise a done phrase must be heard.
 function normHeard(x){return ' '+String(x||'').toLowerCase().replace(/[’‘´]/g,"'").replace(/[.,!?¿¡;:"“”«»„。！？、，]/g,' ').replace(/\s+/g,' ').trim()+' '}
 function hasPhrase(x,p,inword){p=String(p||'').toLowerCase().replace(/[’‘´]/g,"'").trim();if(!p)return false;
@@ -785,15 +850,15 @@ function askYesNo(q,yes,no,danger){return new Promise(res=>{let m=$('askBox');if
  m.querySelector('.askQ').textContent=q;m.querySelector('.askYes').textContent=yes;m.querySelector('.askNo').textContent=no;
  document.body.appendChild(m);const done=v=>{m.remove();res(v)};m.querySelector('.askYes').onclick=()=>done(true);m.querySelector('.askNo').onclick=()=>done(false);
  try{m.querySelector('.askNo').focus()}catch(e){}})}
-function leaveRun(){finished=false;finishUI(false);active=false;run++;clr();Speech.stopSpeaking();Speech.pauseListening();releaseWake();scrubSendButtons();home()}
+function leaveRun(){finished=false;finishUI(false);active=false;run++;clr();resetStepTimer();Speech.stopSpeaking();Speech.pauseListening();releaseWake();scrubSendButtons();home()}
 let asking=false;
 async function askStop(){if(finished)return leaveRun();if(!active)return stop();if(asking)return;asking=true;
- const wasPaused=paused;if(!wasPaused){paused=true;clr();Speech.stopSpeaking();if(typeof Adapt!=='undefined')Adapt.pause()}
+ const wasPaused=paused;if(!wasPaused){paused=true;pauseStepTimer();clr();Speech.stopSpeaking();if(typeof Adapt!=='undefined')Adapt.pause()}
  await Speech.pauseListening();const q=RS.stopQ||'Are you sure you want to stop this routine?';Speech.speak(q);
  const yes=await askYesNo(q,RS.yesStop||'Yes, stop',RS.noGo||'No, keep going',true);asking=false;
  if(yes){paused=false;setPausedUI(false);return stop()}
  Speech.stopSpeaking();if(!active)return;
- if(!wasPaused){paused=false;if(typeof Adapt!=='undefined')Adapt.resume();run++;step('')}}
+ if(!wasPaused){paused=false;if(typeof Adapt!=='undefined')Adapt.resume();run++;step('',true)}}
 function backFromFinish(){if(!finished||!steps.length)return;finished=false;finishUI(false);active=true;paused=false;run++;i=steps.length-1;shPos=null;keepAwake();step('')}
 document.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{const c=b.dataset.c;
  if(c==='stop')return askStop();
@@ -801,7 +866,7 @@ document.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{const c=b.d
  if(!active)return;
  if(c==='repeat'){if(paused)return Speech.speak(pausedMsg());if(greetingPhase)return showGreeting(false);return step('')}
  if(c==='back'){if(paused)return Speech.speak(pausedMsg());if(greetingPhase)return exitRunBack();if(i===0)return showGreeting(false);i=Math.max(0,i-1);shPos=null;return step('')}
- if(c==='pause'){paused=!paused;setPausedUI(paused);if(paused){clr();Speech.stopSpeaking();await Speech.pauseListening();if(typeof Adapt!=='undefined')Adapt.pause();const my=run;setTimeout(()=>{if(paused&&active&&run===my)Speech.speak(pausedMsg())},200)}else{if(typeof Adapt!=='undefined')Adapt.resume();run++;step('')}}});
+ if(c==='pause'){paused=!paused;setPausedUI(paused);if(paused){pauseStepTimer();clr();Speech.stopSpeaking();await Speech.pauseListening();if(typeof Adapt!=='undefined')Adapt.pause();const my=run;setTimeout(()=>{if(paused&&active&&run===my)Speech.speak(pausedMsg())},200)}else{if(typeof Adapt!=='undefined')Adapt.resume();run++;step('',true)}}});
 $('homeBtn').onclick=()=>leaveRun();
 let wake;async function keepAwake(){try{if(NP('KeepAwake'))return NP('KeepAwake').keepAwake();if('wakeLock'in navigator)wake=await navigator.wakeLock.request('screen')}catch(e){}}
 function releaseWake(){try{if(NP('KeepAwake'))return NP('KeepAwake').allowSleep();wake&&wake.release()}catch(e){}}
@@ -811,9 +876,9 @@ document.addEventListener('visibilitychange',()=>{if(typeof Adapt!=='undefined')
 function renderSteps(box,r){const dn=dayNames();box.innerHTML='<ol class="tl" style="padding:0"></ol><div class="row"><button class="as">'+esc(t('add'))+'</button><button class="aw">'+esc(t('weatherStep'))+'</button></div><p class="muted small">⏱ '+esc(t('timerEdit')||t('timer'))+'</p>';
  const ol=box.querySelector('ol');r.steps=r.steps.map(x=>typeof x==='string'?{text:x}:x);
  r.steps.forEach((x,n)=>{const li=document.createElement('li');li.style.display='block';
-  li.innerHTML=(x.weather?`<b>🌦 ${esc(t('weatherStep'))}</b>`:`<input type="text" class="tx" style="width:100%;font-size:1em;padding:6px">`)+`<div class="opts row small">⏱ <input type="number" min="0" step="1" class="wt" style="width:64px" placeholder="0" inputmode="numeric"> <span class="muted">${esc(t('minutes'))}</span> <label class="row" style="margin:0" title="${esc(t('nagWhen'))}"><input type="checkbox" class="ng">🔔 ${esc(t('nagStep'))}</label> `+
+  li.innerHTML=(x.weather?`<b>🌦 ${esc(t('weatherStep'))}</b>`:`<input type="text" class="tx" autocapitalize="sentences" style="width:100%;font-size:1em;padding:6px">`)+`<div class="opts row small">⏱ <input type="number" min="0" step="1" class="wt" style="width:64px" placeholder="0" inputmode="numeric"> <span class="muted">${esc(t('minutes'))}</span> <label class="row" style="margin:0" title="${esc(t('nagWhen'))}"><input type="checkbox" class="ng">🔔 ${esc(t('nagStep'))}</label> `+
    dn.map((d,j)=>`<label class="row" style="margin:0"><input type="checkbox" class="dy" data-d="${j}">${d}</label>`).join('')+`<button class="up">↑</button><button class="dn">↓</button><button class="rm">✕</button></div>`;
-  if(!x.weather)li.querySelector('.tx').value=x.text||'';li.querySelector('.wt').value=x.wait?Math.round(x.wait/60):'';li.querySelector('.ng').checked=!!x.nag;
+  if(!x.weather){const tx=li.querySelector('.tx');tx.value=x.text||'';tx.onchange=()=>{tx.value=capFirst(tx.value.trim())}}li.querySelector('.wt').value=x.wait?Math.round(x.wait/60):'';li.querySelector('.ng').checked=!!x.nag;
   li.querySelectorAll('.dy').forEach(c=>c.checked=!x.days||!x.days.length||x.days.includes(+c.dataset.d));
   const re=f=>()=>{collectSteps(box,r);f();renderSteps(box,r)};
   li.querySelector('.up').onclick=re(()=>{if(n>0)[r.steps[n-1],r.steps[n]]=[r.steps[n],r.steps[n-1]]});
@@ -822,7 +887,7 @@ function renderSteps(box,r){const dn=dayNames();box.innerHTML='<ol class="tl" st
  box.querySelector('.as').onclick=()=>{collectSteps(box,r);r.steps.push({text:''});renderSteps(box,r)};
  box.querySelector('.aw').onclick=()=>{collectSteps(box,r);r.steps.push({weather:true});renderSteps(box,r)}}
 function collectSteps(box,r){[...box.querySelectorAll('ol>li')].forEach((li,n)=>{const x=r.steps[n];if(!x)return;
- if(!x.weather)x.text=li.querySelector('.tx').value;const mins=+li.querySelector('.wt').value||0,ng=li.querySelector('.ng').checked;if(mins>0){x.wait=mins*60;if(ng){x.nag=true;delete x.auto}else{delete x.nag;x.auto=x.auto||true}}else{delete x.wait;delete x.auto;delete x.nag} // minutes in UI, seconds stored (same as wizard)
+ if(!x.weather)x.text=capFirst(li.querySelector('.tx').value.trim());const mins=+li.querySelector('.wt').value||0,ng=li.querySelector('.ng').checked;if(mins>0){x.wait=mins*60;if(ng){x.nag=true;delete x.auto}else{delete x.nag;x.auto=x.auto||true}}else{delete x.wait;delete x.auto;delete x.nag} // minutes in UI, seconds stored (same as wizard)
  const d=[...li.querySelectorAll('.dy')].filter(c=>c.checked).map(c=>+c.dataset.d);if(d.length===7||!d.length)delete x.days;else x.days=d});
  r.steps=r.steps.filter(x=>x.weather||(x.text||'').trim()!==''||!box.isConnected)}
 let EDR=null;
@@ -837,7 +902,7 @@ $('erCancel').onclick=()=>editCancel();
 document.querySelectorAll('.erBack').forEach(b=>b.onclick=e=>{e.preventDefault();editBack()});
 $('erSave').onclick=()=>{collectSteps($('erSteps'),EDR);EDR.name=capFirst($('erName').value.trim())||EDR.name;EDR.doneBy=$('erDoneBy').value;const R=allR();R[EDR.id]=EDR;saveR(R);showHSAfterSave(allR()[EDR.id])};
 $('erHS').onclick=()=>$('erSave').onclick();
-$('erDel').onclick=()=>{if(!confirm(t('del')+'?'))return;const R=allR();delete R[EDR.id];saveR(R);home()};
+$('erDel').onclick=()=>deleteRoutine(EDR);
 // ---------- self-update (critical for iOS home-screen / standalone) ----------
 function paintVer(){const a=$('aboutVer'),f=$('appVerLabel');if(a)a.textContent=APP_VER;if(f)f.textContent='v'+APP_VER+(isChildMode()?' · Simple mode':'')}
 async function nukeShellAndReload(){
