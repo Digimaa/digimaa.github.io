@@ -22,7 +22,7 @@ ru:['{s}, а когда закончишь, скажи «я закончил».'
 for(const l in V15T)if(I18N[l])V15K.forEach((k,j)=>{I18N[l][k]=V15T[l][j]});
 // Words that mean "not / not yet". If any of these is heard, the step is NOT marked done (whatever else was said).
 // NEG_ALL is checked in every language (English + Hinglish are often mixed in).
-const NEG_ALL=["not","no","nope","nah","never","haven't","havent","hasn't","hasnt","didn't","didnt","don't","dont","isn't","isnt","aren't","arent","ain't","aint","wasn't","wasnt","not yet","almost","nearly","wait","nahi","nahin","nahee","nai","illa","illai","ledu"];
+const NEG_ALL=["not","no","nope","nah","never","haven't","havent","hasn't","hasnt","didn't","didnt","don't","dont","isn't","isnt","aren't","arent","ain't","aint","wasn't","wasnt","not yet","almost","nearly","wait","knot","naught","nahi","nahin","nahee","nai","illa","illai","ledu"];
 const NEG={
 en:[],
 es:["no","nunca","todavía","aún","casi","tampoco","espera"],

@@ -4,7 +4,7 @@ const NP=n=>NATIVE&&Cap.Plugins&&Cap.Plugins[n];
 const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:false,_gen:0,_cooldownUntil:0,_lastText:'',
  // o (optional): {voice, pitch, rate}. Reminders use the default voice; without o everything is as before.
  async speak(text,o){const id=++this._say;o=o||{};
-  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);this._lastPartial=null;
+  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;
   if(NP('SpeechRecognition')&&(this._listening||this._starting)){try{await this._stopNative(NP('SpeechRecognition'))}catch(e){}}
   const cap=ms=>new Promise(res=>{const t=setTimeout(res,ms);return t});
   try{
@@ -30,7 +30,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
   try{has=await window.VoiceClips.has(clipId)}catch(e){has=false}
   if(!has)return this.speak(fallbackText,o);
   const id=++this._say;
-  this._speaking=true;this._lastText=String(fallbackText||'');clearTimeout(this._pt);this._lastPartial=null;
+  this._speaking=true;this._lastText=String(fallbackText||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;
   if(NP('SpeechRecognition')&&(this._listening||this._starting)){try{await this._stopNative(NP('SpeechRecognition'))}catch(e){}}
   let played=false;
   try{
@@ -60,7 +60,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')this._on=false};
   this._rec=r;return true},
   // ---- native (app) listening: serialized restarts + strict echo/stale-session gating (v1.2.16 -> v1.2.18) ----
-  _q:Promise.resolve(),_want:false,_listening:false,_starting:false,_fails:0,_silenceFails:0,_rt:null,_dictating:false,_lastPartial:null,
+  _q:Promise.resolve(),_want:false,_listening:false,_starting:false,_fails:0,_silenceFails:0,_rt:null,_dictating:false,_lastPartial:null,_negSeenAt:0,
   _sleep(ms){return new Promise(r=>setTimeout(r,ms))},
   _chain(fn){const run=this._q.then(fn,fn);this._q=run.catch(()=>{});return run},
   _tm(pr,ms,v){return Promise.race([Promise.resolve(pr).catch(()=>v),new Promise(r=>setTimeout(()=>r(v),ms))])},
@@ -82,14 +82,17 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
     if(!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
     const m=d.matches&&d.matches[0];if(!m||!/\S/.test(m))return;
     const g=this._gen;this._fails=0;this._silenceFails=0;clearTimeout(this._pt);
+    // v1.3.2: remember negation words ("not"...) seen in ANY partial, before the settle timer, so a later lone "done" cannot advance
+    try{const neg=window.hasNegation?window.hasNegation(m):/\b(not|no|nope|nah|never|don't|dont|haven't|havent|isn't|isnt|ain't|aint|wait|almost|knot|naught)\b/i.test(m);if(neg)this._negSeenAt=Date.now()}catch(e){}
     // v1.2.18+: final results from Android onResults() dispatch immediately so "done" is never cut off
     if(d.final===true){this._lastPartial=null;this.onHeard&&this.onHeard(m,g);return}
-    // v1.2.19: track latest interim partial and use a crisp 400ms settle window (flushed if recognizer stops first)
+    // v1.2.19: track latest interim partial and use a settle window (flushed if recognizer stops first)
+    // v1.3.2: 850ms so iOS SFSpeechRecognizer can settle "I am not done" instead of firing early on an unfinalized hypothesis
     this._lastPartial={m,g,at:Date.now()};
     this._pt=setTimeout(()=>{
      if(g!==this._gen||!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
      this._lastPartial=null;
-     this.onHeard&&this.onHeard(m,g)},400)});
+     this.onHeard&&this.onHeard(m,g)},850)});
    p.addListener('listeningState',d=>{if(d.status==='started'){this._listening=true;return}
     if(d.status==='stopped'){this._listening=false;
      // v1.2.19: if an interim partial ("I'm done") arrived right before timeout/stop, flush it before restarting
@@ -123,7 +126,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
    if(cool>0)await this._sleep(cool);
    if(!this._on||this._speaking||myGen!==this._gen)return;
    try{this._rec&&this._rec.start()}catch(e){}},
-  async pauseListening(){this._gen++;this._on=false;this._silenceFails=0;this._lastPartial=null;clearTimeout(this._pt);
+  async pauseListening(){this._gen++;this._on=false;this._silenceFails=0;this._lastPartial=null;this._negSeenAt=0;clearTimeout(this._pt);
    const p=NP('SpeechRecognition');
    if(p){this._want=false;clearTimeout(this._rt);this._rt=null;await this._chain(()=>this._stopNative(p));return}
    try{this._rec&&this._rec.abort()}catch(e){}},

@@ -1,5 +1,5 @@
 // DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © Net Zero Strategic, LLC
-const APP_VER='1.3.1';
+const APP_VER='1.3.2';
 // v1.2.17 (COSD-14): v1.0 is English-only. Set ENABLE_MULTI_LANG=true to bring back all 16 languages in v1.1.
 // All language packs, translations, TTS/voice maps stay in the i18n*.js files untouched.
 const ENABLE_MULTI_LANG=false;
@@ -807,7 +807,7 @@ function routineGreeting(r,nm){const RS=SL(r.lang||L),EN=I18N.en,n=nm?', '+nm:''
  return (RS[k]||RS.greetHi||EN[k]||EN.greetHi||EN.greetM||'Hi{n}!').replace(/\{n\}/g,n)}
 
 let greetingPhase=false,runFrom='home'; // greetingPhase = Screen 1 before step 1; runFrom = screen that opened the routine
-function exitRunBack(){finished=false;finishUI(false);setPausedUI(false);active=false;paused=false;greetingPhase=false;run++;clr();Speech.stopSpeaking();Speech.pauseListening();releaseWake();scrubSendButtons();
+function exitRunBack(){_lastNegAt=0;finished=false;finishUI(false);setPausedUI(false);active=false;paused=false;greetingPhase=false;run++;clr();Speech.stopSpeaking();Speech.pauseListening();releaseWake();scrubSendButtons();
  if(runFrom==='ob'&&wiz&&wiz.page){show('ob');renderOb();return}
  if(isChildMode()||runFrom==='childHome'){childHome();return}
  home()}
@@ -974,7 +974,7 @@ function startNag(me,r,delayFirst){clearTimeout(check);stepTimer.idx=me;stepTime
   nudge(nagFill(V[j],x),'nag');
   later(gap(),over)};
  if(delayFirst)later(gap(),over);else over()}
-async function step(intro,isResume,opts){clr();run++;greetingPhase=false;if(i>=steps.length)return finish();
+async function step(intro,isResume,opts){clr();run++;_lastNegAt=0;greetingPhase=false;if(i>=steps.length)return finish();
  const x=steps[i],me=i,r=run;opts=opts||{};
  if(!isResume||stepTimer.idx!==me){const wMs=(typeof x==='object'&&+x.wait>0)?(+x.wait)*1000:0;stepTimer={idx:me,totalMs:wMs,startedAt:0,remainingMs:wMs,nagActive:false}}
  if(x&&x.weather&&!WX&&okCity(setting('city',null))){try{await Promise.race([getWeather(),new Promise(res=>setTimeout(res,2000))])}catch(e){}if(i!==me||r!==run||!active||paused)return}
@@ -1026,7 +1026,7 @@ function next(){if(!active||paused)return;clr();resetStepTimer();
  const pClip=give?('praise:'+(R.kid||activeKid())):'';
  step((p+(tail?' '+tail:'')).trim(),false,{praiseClipId:pClip,tail})}
 async function finish(){clr();resetStepTimer();$('bar').style.width='100%';setStepText(R.calm?'🌙':'🎉',true);active=false;finished=true;haptic('success');recordCompletion(R,steps.length);finishUI(true);await Speech.pauseListening();await Speech.speak(R.calm?RS.night:RS.finish);releaseWake()}
-async function stop(){if(typeof Adapt!=='undefined')Adapt.abandon();active=false;run++;clr();resetStepTimer();await Speech.pauseListening();Speech.stopSpeaking();await Speech.speak(RS.stopped);releaseWake();scrubSendButtons();home()}
+async function stop(){_lastNegAt=0;if(typeof Adapt!=='undefined')Adapt.abandon();active=false;run++;clr();resetStepTimer();await Speech.pauseListening();Speech.stopSpeaking();await Speech.speak(RS.stopped);releaseWake();scrubSendButtons();home()}
 // v1.2.15: "I am not done" must never count as done. A "not / not yet" word anywhere wins; otherwise a done phrase must be heard.
 function normHeard(x){return ' '+String(x||'').toLowerCase().replace(/[’‘´]/g,"'").replace(/[.,!?¿¡;:"“”«»„。！？、，]/g,' ').replace(/\s+/g,' ').trim()+' '}
 function hasPhrase(x,p,inword){p=String(p||'').toLowerCase().replace(/[’‘´]/g,"'").trim();if(!p)return false;
@@ -1049,10 +1049,17 @@ function isPromptEcho(raw,rs){rs=rs||RS||I18N.en;const x=normHeard(raw),tr=x.tri
  const cur=(typeof steps!=='undefined'&&steps[i])?normHeard(T(steps[i])||'').trim():'';
  if(cur.length>=8&&x.includes(' '+cur+' '))return true;
  return false}
-function saidDone(raw,rs){rs=rs||RS||I18N.en;const lc=String(rs.tts||'en').slice(0,2).toLowerCase(),inw=typeof NEG_INWORD!=='undefined'&&!!NEG_INWORD[lc],x=normHeard(raw),tr=x.trim();
- if(!tr||isPromptEcho(raw,rs))return false;
+// v1.3.2: same negation check as saidDone(), reusable by the speech layer (window.hasNegation)
+function hasNegation(raw,rs){rs=rs||RS||I18N.en;const lc=String(rs.tts||'en').slice(0,2).toLowerCase(),inw=typeof NEG_INWORD!=='undefined'&&!!NEG_INWORD[lc],x=normHeard(raw);
  const neg=(typeof NEG_ALL!=='undefined'?NEG_ALL:[]).concat((typeof NEG!=='undefined'&&NEG[lc])||[]);
- if(neg.some(p=>hasPhrase(x,p,inw)))return false;
+ return neg.some(p=>hasPhrase(x,p,inw))}
+window.hasNegation=hasNegation;
+let _lastNegAt=0; // v1.3.2: when a "not / not yet" was last heard
+const NEG_HOLD_MS=3500;
+function saidDone(raw,rs){rs=rs||RS||I18N.en;const x=normHeard(raw),tr=x.trim();
+ if(!tr||isPromptEcho(raw,rs))return false;
+ if(hasNegation(raw,rs))return false;
+ const lc=String(rs.tts||'en').slice(0,2).toLowerCase(),inw=typeof NEG_INWORD!=='undefined'&&!!NEG_INWORD[lc];
  const exact=(typeof DW_EXACT!=='undefined'&&DW_EXACT[lc])||[];
  if(exact.some(p=>tr===normHeard(p).trim()))return true;
  const phrases=(typeof DW_PHRASE!=='undefined'&&DW_PHRASE[lc])||(rs.dw||[]);
@@ -1068,7 +1075,14 @@ function heard(x,gen){x=(x||'').trim();if(!active||paused||greetingPhase)return;
  if(gen!=null&&gen!==Speech._gen)return;
  if(steps[i]&&steps[i]._sh)return;
  if(isPromptEcho(x))return;
- $('status').textContent='🎤 '+x;if(saidDone(x))userDone()}
+ // v1.3.2: a negation ("I am not…") blocks advancing, and so does a lone "done" heard within 3.5 s after one
+ // (iOS can split "I am not" / "done" across partials or segments)
+ if(hasNegation(x)){_lastNegAt=Date.now();$('status').textContent='🎤 '+x;return}
+ $('status').textContent='🎤 '+x;
+ if(saidDone(x)){
+  const recentNeg=Math.max(_lastNegAt,Speech._negSeenAt||0);
+  if(Date.now()-recentNeg<NEG_HOLD_MS)return;
+  userDone()}}
 $('doneBtn').onclick=()=>userDone();
 // v1.2.15: completion screen (Completed + Home, Back/Repeat work), clear paused state, and "Are you sure?" before Stop
 let finished=false;
