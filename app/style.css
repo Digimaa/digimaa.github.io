@@ -175,3 +175,16 @@ button:active:not(:disabled),a.big:active{transform:scale(.98)}
 .recentItem{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#f8f9ff;border-radius:10px;font-size:.92em}
 .recentName{font-weight:600;color:#1e1b4b}
 .recentTime{color:#64748b;font-size:.86em;white-space:nowrap}
+
+
+/* v1.3.1: iOS viewport / horizontal overflow / input auto-zoom guards */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;overflow-x:hidden;width:100%}
+body{overflow-x:hidden;width:100%;max-width:100vw}
+main,section{max-width:100%;overflow-x:hidden}
+main{max-width:min(560px,100%);margin:auto;padding:16px}
+img,svg,video,canvas{max-width:100%}
+input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:max(16px,1rem)}
+#step,#status{overflow-wrap:break-word;word-wrap:break-word;max-width:100%}
+#step{min-width:0}
+.row3{grid-template-columns:repeat(4,minmax(0,1fr))}
+.row3 button{min-width:0;padding:10px 6px;font-size:.92em;overflow:hidden;text-overflow:ellipsis}

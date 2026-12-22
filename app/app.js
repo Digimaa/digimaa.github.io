@@ -1,5 +1,5 @@
 // DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © Net Zero Strategic, LLC
-const APP_VER='1.3.0';
+const APP_VER='1.3.1';
 // v1.2.17 (COSD-14): v1.0 is English-only. Set ENABLE_MULTI_LANG=true to bring back all 16 languages in v1.1.
 // All language packs, translations, TTS/voice maps stay in the i18n*.js files untouched.
 const ENABLE_MULTI_LANG=false;
@@ -863,9 +863,13 @@ function prepShower(list){const out=[];let inBlock=false;
  if(inBlock)out.push({text:shT('shOut'),_shExit:true});
  // Expand a lone all-in-one shower step into timed phases
  for(let k=0;k<out.length;k++){const x=out[k];if(!x._sh)continue;const alone=!(out[k-1]&&out[k-1]._sh)&&!(out[k+1]&&out[k+1]._sh);
-  if(alone){const tot=Math.max(+x.wait||0,SH_MIN),w=[45,180,120,60,45],sum=w.reduce((a,b)=>a+b,0);
-   x._phases=[[T(x),w[0]],[shT('shSoap'),w[1]],[shT('shRinse'),w[2]],[shT('shFace'),w[3]],[shT('shOff'),w[4]]].map(([t,d])=>[t,Math.round(d*tot/sum)])}
-  else x._phases=[[T(x),Math.max(+x.wait||0,90)]]}
+  // v1.3.1: an explicit timer the user set (wait > 0) is always respected; defaults apply only when no timer is set
+  const wSet=+x.wait>0?+x.wait:0;
+  if(alone&&wSet>0&&wSet<120){x._phases=[[T(x),wSet]]} // short explicit timer: run exactly that long, then "Step out of the shower carefully."
+  else if(alone){const tot=wSet||SH_MIN,w=[45,180,120,60,45],sum=w.reduce((a,b)=>a+b,0);
+   x._phases=[[T(x),w[0]],[shT('shSoap'),w[1]],[shT('shRinse'),w[2]],[shT('shFace'),w[3]],[shT('shOff'),w[4]]].map(([t,d])=>[t,Math.round(d*tot/sum)]);
+   const diff=tot-x._phases.reduce((a,p)=>a+p[1],0);x._phases[x._phases.length-1][1]+=diff} // last phase absorbs rounding so phases sum to exactly tot
+  else x._phases=[[T(x),wSet||90]]}
  return out}
 let shPos=null,shTok=0; // {i,ph} so Pause/Repeat resume the same shower phase instead of skipping ahead
 function doneUI(x){const b=$('doneBtn');if(!b)return;const off=!!(x&&x._sh);b.disabled=off;b.style.opacity=off?'.35':'';
