@@ -4,7 +4,7 @@ const NP=n=>NATIVE&&Cap.Plugins&&Cap.Plugins[n];
 const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:false,_gen:0,_cooldownUntil:0,_lastText:'',
  // o (optional): {voice, pitch, rate}. Reminders use the default voice; without o everything is as before.
  async speak(text,o){const id=++this._say;o=o||{};
-  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;
+  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;this._consumed='';
   if(NP('SpeechRecognition')&&(this._listening||this._starting)){try{await this._stopNative(NP('SpeechRecognition'))}catch(e){}}
   const cap=ms=>new Promise(res=>{const t=setTimeout(res,ms);return t});
   try{
@@ -30,7 +30,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
   try{has=await window.VoiceClips.has(clipId)}catch(e){has=false}
   if(!has)return this.speak(fallbackText,o);
   const id=++this._say;
-  this._speaking=true;this._lastText=String(fallbackText||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;
+  this._speaking=true;this._lastText=String(fallbackText||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;this._consumed='';
   if(NP('SpeechRecognition')&&(this._listening||this._starting)){try{await this._stopNative(NP('SpeechRecognition'))}catch(e){}}
   let played=false;
   try{
@@ -60,6 +60,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')this._on=false};
   this._rec=r;return true},
   // ---- native (app) listening: serialized restarts + strict echo/stale-session gating (v1.2.16 -> v1.2.18) ----
+  _consumed:'', // v1.3.3: cumulative raw transcript already settled/processed in the current recognition session
   _q:Promise.resolve(),_want:false,_listening:false,_starting:false,_fails:0,_silenceFails:0,_rt:null,_dictating:false,_lastPartial:null,_negSeenAt:0,
   _sleep(ms){return new Promise(r=>setTimeout(r,ms))},
   _chain(fn){const run=this._q.then(fn,fn);this._q=run.catch(()=>{});return run},
@@ -72,31 +73,49 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
   _backoff(){this._fails=Math.min(this._fails+1,5);return Math.min(4000,400*Math.pow(2,this._fails-1))},
   // v1.2.19: chimes are cleanly muted across silent restarts, so keep restart snappy (350ms) to avoid dead windows
   _silenceBackoff(){this._silenceFails=Math.min(this._silenceFails+1,4);return 350},
+  // v1.3.3: iOS SFSpeechRecognizer is cumulative within one listening session ("I'm not done done he's done I am done...").
+  // Only the NEW words since the last settled phrase are evaluated, so an old "not" never blocks a later "I am done".
+  _words(s){return String(s||'').trim().split(/\s+/).filter(Boolean)},
+  _normW(w){return w.toLowerCase().replace(/[’‘´]/g,"'").replace(/[^a-z0-9'\u00c0-\u024f\u0400-\u04ff\u0600-\u06ff\u0900-\u0d7f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/g,'')},
+  _delta(full,prev){
+   const fw=this._words(full),pw=this._words(prev);
+   if(!pw.length)return fw.join(' ');
+   let k=0;while(k<pw.length&&k<fw.length&&this._normW(fw[k])===this._normW(pw[k]))k++;
+   // Allow up to 1 minor iOS retroactive revision inside the consumed prefix if total length grew
+   if(k<pw.length&&fw.length>pw.length&&k>=Math.max(1,pw.length-2))k=pw.length;
+   return fw.slice(k).join(' ').trim()},
   _flushPartial(){const lp=this._lastPartial;this._lastPartial=null;clearTimeout(this._pt);
    if(!lp||lp.g!==this._gen||!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
    if(Date.now()-lp.at>1500)return;
-   this.onHeard&&this.onHeard(lp.m,lp.g)},
+   this._consumed=''; // v1.3.3: recognizer is stopping
+   this.onHeard&&this.onHeard(lp.delta!=null?lp.delta:lp.m,lp.g)},
   _wire(p){if(this._l)return;this._l=true;
    p.addListener('partialResults',d=>{
     // v1.2.16+: NEVER accept results while speaking, paused, stopped, or during post-TTS cooldown
     if(!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
     const m=d.matches&&d.matches[0];if(!m||!/\S/.test(m))return;
-    const g=this._gen;this._fails=0;this._silenceFails=0;clearTimeout(this._pt);
+    const g=this._gen;this._fails=0;this._silenceFails=0;
+    // v1.3.3: evaluate only the new words beyond what was already settled in this session
+    const delta=this._delta(m,this._consumed);
+    if(!delta){if(d.final===true){clearTimeout(this._pt);this._lastPartial=null;this._consumed=''}return}
+    clearTimeout(this._pt);
     // v1.3.2: remember negation words ("not"...) seen in ANY partial, before the settle timer, so a later lone "done" cannot advance
-    try{const neg=window.hasNegation?window.hasNegation(m):/\b(not|no|nope|nah|never|don't|dont|haven't|havent|isn't|isnt|ain't|aint|wait|almost|knot|naught)\b/i.test(m);if(neg)this._negSeenAt=Date.now()}catch(e){}
+    // v1.3.3: check only the NEW words (delta), so an old "not" already consumed never re-stamps _negSeenAt
+    try{const neg=window.hasNegation?window.hasNegation(delta):/\b(not|no|nope|nah|never|don't|dont|haven't|havent|isn't|isnt|ain't|aint|wait|almost|knot|naught)\b/i.test(delta);if(neg)this._negSeenAt=Date.now()}catch(e){}
     // v1.2.18+: final results from Android onResults() dispatch immediately so "done" is never cut off
-    if(d.final===true){this._lastPartial=null;this.onHeard&&this.onHeard(m,g);return}
+    if(d.final===true){this._lastPartial=null;this._consumed='';this.onHeard&&this.onHeard(delta,g);return}
     // v1.2.19: track latest interim partial and use a settle window (flushed if recognizer stops first)
     // v1.3.2: 850ms so iOS SFSpeechRecognizer can settle "I am not done" instead of firing early on an unfinalized hypothesis
-    this._lastPartial={m,g,at:Date.now()};
+    this._lastPartial={m,delta,g,at:Date.now()};
     this._pt=setTimeout(()=>{
      if(g!==this._gen||!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
-     this._lastPartial=null;
-     this.onHeard&&this.onHeard(m,g)},850)});
+     this._consumed=m;this._lastPartial=null;
+     this.onHeard&&this.onHeard(delta,g)},850)});
    p.addListener('listeningState',d=>{if(d.status==='started'){this._listening=true;return}
     if(d.status==='stopped'){this._listening=false;
      // v1.2.19: if an interim partial ("I'm done") arrived right before timeout/stop, flush it before restarting
      if(this._lastPartial)this._flushPartial();
+     this._consumed=''; // v1.3.3: a new recognition session starts with an empty transcript
      if(this._want&&!this._dictating&&!this._starting&&!this._speaking){
       const err=String(d.error||'');
       const isSilence=/no speech|no match|timeout/i.test(err);
@@ -111,7 +130,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
    if(cool>0)await this._sleep(cool);
    await this._sleep(150);
    if(!this._want||this._dictating||this._speaking||myGen!==this._gen)return;
-   this._starting=true;
+   this._starting=true;this._consumed=''; // v1.3.3: new recognition session
    try{await p.start({language:this.lang,partialResults:true,popup:false,maxResults:1});this._listening=true}
    catch(e){this._listening=false;const msg=String(e&&(e.message||e)||'');
     if(/Missing permission|denied|restricted/i.test(msg)){this._want=false;return}
@@ -126,7 +145,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
    if(cool>0)await this._sleep(cool);
    if(!this._on||this._speaking||myGen!==this._gen)return;
    try{this._rec&&this._rec.start()}catch(e){}},
-  async pauseListening(){this._gen++;this._on=false;this._silenceFails=0;this._lastPartial=null;this._negSeenAt=0;clearTimeout(this._pt);
+  async pauseListening(){this._gen++;this._on=false;this._silenceFails=0;this._lastPartial=null;this._negSeenAt=0;this._consumed='';clearTimeout(this._pt);
    const p=NP('SpeechRecognition');
    if(p){this._want=false;clearTimeout(this._rt);this._rt=null;await this._chain(()=>this._stopNative(p));return}
    try{this._rec&&this._rec.abort()}catch(e){}},

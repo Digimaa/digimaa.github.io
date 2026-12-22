@@ -1,5 +1,5 @@
 // DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © Net Zero Strategic, LLC
-const APP_VER='1.3.2';
+const APP_VER='1.3.3';
 // v1.2.17 (COSD-14): v1.0 is English-only. Set ENABLE_MULTI_LANG=true to bring back all 16 languages in v1.1.
 // All language packs, translations, TTS/voice maps stay in the i18n*.js files untouched.
 const ENABLE_MULTI_LANG=false;
@@ -884,6 +884,7 @@ function runShower(me,r,intro){const x=steps[me],P=x._phases,tok=++shTok,live=()
 function shExitLoop(me,r){const x=steps[me],tok=++shTok,live=()=>i===me&&r===run&&tok===shTok,again=()=>later(SH_OUT_GAP*1000,async()=>{if(!live())return;await say(stepPrompt(T(x)));if(live())again()});again()}
 function userDone(){if(finished)return;if(active&&paused){Speech.speak(pausedMsg());const bn=$('pausedBanner');if(bn){bn.classList.remove('pulse');void bn.offsetWidth;bn.classList.add('pulse')}return}
  if(active&&!paused&&!greetingPhase&&steps[i]&&steps[i]._sh)return; // no Done inside the shower
+ _lastNegAt=0;Speech._consumed='';Speech._negSeenAt=0; // v1.3.3: next step starts fresh
  haptic('light');$('status').textContent='';if(voice)Speech.pauseListening();
  if(typeof Adapt!=='undefined'){if(active&&!paused&&!greetingPhase&&adaptable(steps[i]))Adapt.done();else if(!paused)Adapt.abandon()}
  next()}
@@ -1055,7 +1056,7 @@ function hasNegation(raw,rs){rs=rs||RS||I18N.en;const lc=String(rs.tts||'en').sl
  return neg.some(p=>hasPhrase(x,p,inw))}
 window.hasNegation=hasNegation;
 let _lastNegAt=0; // v1.3.2: when a "not / not yet" was last heard
-const NEG_HOLD_MS=3500;
+const NEG_HOLD_MS=3500,NEG_HOLD_PHRASE_MS=1500;
 function saidDone(raw,rs){rs=rs||RS||I18N.en;const x=normHeard(raw),tr=x.trim();
  if(!tr||isPromptEcho(raw,rs))return false;
  if(hasNegation(raw,rs))return false;
@@ -1081,7 +1082,10 @@ function heard(x,gen){x=(x||'').trim();if(!active||paused||greetingPhase)return;
  $('status').textContent='🎤 '+x;
  if(saidDone(x)){
   const recentNeg=Math.max(_lastNegAt,Speech._negSeenAt||0);
-  if(Date.now()-recentNeg<NEG_HOLD_MS)return;
+  // v1.3.3: a bare "done"/"finished" is held 3.5 s after a negation (split "I am not" -> "done");
+  // an explicit multi-word phrase ("I am done", "I'm done", "all done") is held only 1.5 s so it works naturally soon after "I'm not done"
+  const age=Date.now()-recentNeg,bare=normHeard(x).trim().split(' ').filter(Boolean).length===1;
+  if(age<(bare?NEG_HOLD_MS:NEG_HOLD_PHRASE_MS))return;
   userDone()}}
 $('doneBtn').onclick=()=>userDone();
 // v1.2.15: completion screen (Completed + Home, Back/Repeat work), clear paused state, and "Are you sure?" before Stop
