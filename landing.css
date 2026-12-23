@@ -191,3 +191,27 @@ h3{font-size:1.28rem;margin:0 0 8px;font-weight:600;line-height:1.3;color:var(--
   .foot-in{flex-direction:column;align-items:flex-start}
 }
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}}
+
+/* Our Inspiration — Walden Pond */
+.inspiration{background:var(--cream)}
+.inspire-in{display:grid;grid-template-columns:1.12fr .88fr;gap:64px;align-items:center}
+.inspire-art{margin:0}
+.inspire-art img{display:block;width:100%;height:auto;border-radius:28px;-webkit-mask-image:linear-gradient(to right,transparent 0,#000 7%,#000 93%,transparent 100%),linear-gradient(to bottom,transparent 0,#000 8%,#000 92%,transparent 100%);-webkit-mask-composite:source-in;mask-image:linear-gradient(to right,transparent 0,#000 7%,#000 93%,transparent 100%),linear-gradient(to bottom,transparent 0,#000 8%,#000 92%,transparent 100%);mask-composite:intersect}
+.inspire-copy{text-align:left}
+.inspire-copy h2{margin-bottom:26px}
+.inspire-quote{margin:0 0 24px;padding:4px 0 4px 24px;border-left:3px solid var(--gold-2)}
+.inspire-quote p{margin:0 0 12px;font-family:var(--serif);font-style:italic;font-weight:500;font-size:clamp(1.45rem,2.2vw,1.85rem);line-height:1.42;color:var(--navy);letter-spacing:-.2px}
+.inspire-cite{display:block;font-family:var(--font);font-style:normal;font-size:1.02rem;font-weight:600;color:var(--ink-2)}
+.inspire-cite em{font-family:var(--serif);font-style:italic;font-weight:600}
+.inspire-text{margin:0;font-size:1.1rem;color:var(--ink-2);max-width:34em}
+@media (max-width:980px){
+  .inspire-in{grid-template-columns:1fr;gap:32px;max-width:680px}
+  .inspire-copy{text-align:center}
+  .inspire-quote{padding:0;border-left:0;max-width:560px;margin-inline:auto;margin-bottom:22px}
+  .inspire-text{margin-inline:auto}
+}
+@media (max-width:520px){
+  .inspire-in{gap:22px}
+  .inspire-art img{border-radius:20px}
+  .inspire-copy h2{margin-bottom:20px}
+}
