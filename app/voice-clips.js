@@ -1,4 +1,4 @@
-// DigiMaa v1.3.0: On-device Loved-One Recorded Voice store (IndexedDB, zero cloud)
+// DigiMaa v1.3.4: On-device Loved-One Recorded Voice store (IndexedDB, zero cloud)
 // Stores short audio clips locally for greetings, encouragements, and individual routine steps.
 (function(){
  const DB_NAME='digimaa_voice_clips',STORE='clips',DB_VER=1;
@@ -115,19 +115,40 @@
    const cancelNow=()=>{cancelled=true;stopNow()};
    const promise=(async()=>{
     try{
-     if(!this.supported())return null;
+     if(!this.supported())return {error:'unsupported'};
+     // v1.3.4 (#12): release native SpeechRecognizer before opening MediaRecorder mic
+     if(window.Speech&&typeof window.Speech.pauseListening==='function'){
+      try{await window.Speech.pauseListening()}catch(e){}
+     }
+     // On native Android/iOS, request runtime RECORD_AUDIO permission up front if plugin is present
+     const Cap=window.Capacitor,SR=Cap&&Cap.isNativePlatform&&Cap.isNativePlatform()&&Cap.Plugins&&Cap.Plugins.SpeechRecognition;
+     if(SR&&typeof SR.checkPermissions==='function'){
+      try{
+       let st=await SR.checkPermissions();
+       if(st&&st.speechRecognition!=='granted'&&typeof SR.requestPermissions==='function'){
+        st=await SR.requestPermissions();
+       }
+      }catch(e){}
+     }
+     if(cancelled)return null;
      stream=await navigator.mediaDevices.getUserMedia({audio:true});
      if(cancelled){cleanup();return null}
-     const prefs=['audio/mp4','audio/webm;codecs=opus','audio/webm'];
+     const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+     const prefs=isIOS?['audio/mp4','audio/webm;codecs=opus','audio/webm']:['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg;codecs=opus'];
      let mime='';
      if(typeof MediaRecorder.isTypeSupported==='function'){
       mime=prefs.find(m=>{try{return MediaRecorder.isTypeSupported(m)}catch(e){return false}})||'';
      }
-     mr=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
+     try{
+      mr=mime?new MediaRecorder(stream,{mimeType:mime}):new MediaRecorder(stream);
+     }catch(e){
+      mime='';
+      mr=new MediaRecorder(stream);
+     }
      const chunks=[];
      return await new Promise(res=>{
       mr.ondataavailable=e=>{if(e&&e.data&&e.data.size>0)chunks.push(e.data)};
-      mr.onerror=()=>{cleanup();res(null)};
+      mr.onerror=()=>{cleanup();res({error:'failed'})};
       mr.onstop=()=>{
        const dur=startedAt?Math.max(100,Date.now()-startedAt):0;
        const type=mime||(chunks[0]&&chunks[0].type)||'audio/webm';
@@ -141,9 +162,32 @@
        tickIv=setInterval(()=>{onTick(Math.min(maxMs,Date.now()-startedAt),maxMs)},200);
       }
       autoT=setTimeout(stopNow,maxMs);
-      mr.start();
+      try{
+       mr.start();
+      }catch(e){
+       // Fallback if mimeType-specific MediaRecorder failed on start()
+       try{
+        mime='';
+        mr=new MediaRecorder(stream);
+        mr.ondataavailable=ev=>{if(ev&&ev.data&&ev.data.size>0)chunks.push(ev.data)};
+        mr.onerror=()=>{cleanup();res({error:'failed'})};
+        mr.onstop=()=>{
+         const dur=startedAt?Math.max(100,Date.now()-startedAt):0;
+         const type=(chunks[0]&&chunks[0].type)||'audio/webm';
+         cleanup();
+         if(cancelled||!chunks.length)return res(null);
+         res({blob:new Blob(chunks,{type}),durationMs:dur});
+        };
+        mr.start();
+       }catch(e2){cleanup();res({error:'failed'})}
+      }
      });
-    }catch(e){cleanup();return null}
+    }catch(e){
+     cleanup();
+     const nm=String((e&&e.name)||'');
+     if(/NotAllowed|Permission|Security/i.test(nm))return {error:'permission'};
+     return {error:'failed'};
+    }
    })();
    return {stop:stopNow,cancel:cancelNow,promise};
   }

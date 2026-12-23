@@ -188,3 +188,8 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:max(16px,
 #step{min-width:0}
 .row3{grid-template-columns:repeat(4,minmax(0,1fr))}
 .row3 button{min-width:0;padding:10px 6px;font-size:.92em;overflow:hidden;text-overflow:ellipsis}
+
+/* v1.3.4: cleaner routine selection nav (#15) & per-routine home share (#11) */
+#ob .nav[hidden]{display:none}
+#obBack.pickBack{background:transparent;border:0;color:#4f46e5;font-weight:600;padding:8px 4px;min-width:auto}
+.rrow button.s{padding:8px 10px}

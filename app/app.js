@@ -1,5 +1,5 @@
 // DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © Net Zero Strategic, LLC
-const APP_VER='1.3.3';
+const APP_VER='1.3.4';
 // v1.2.17 (COSD-14): v1.0 is English-only. Set ENABLE_MULTI_LANG=true to bring back all 16 languages in v1.1.
 // All language packs, translations, TTS/voice maps stay in the i18n*.js files untouched.
 const ENABLE_MULTI_LANG=false;
@@ -18,8 +18,8 @@ const IOS_UA=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==
 const PLATFORM=NATIVE?Capacitor.getPlatform():null; // 'ios' | 'android' | null (web)
 const isStandalone=()=>!NATIVE&&(window.matchMedia('(display-mode: standalone)').matches||!!navigator.standalone);
 const isIOSSafari=()=>{const ua=navigator.userAgent;return IOS_UA&&/Safari/i.test(ua)&&!/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua)};
-let deferredPrompt=null;
-if(!NATIVE)window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e});
+let deferredPrompt=null,_manifestMode='default',_hsModalCtx=null;
+if(!NATIVE)window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;if($('hsModal')&&_hsModalCtx)openHomeScreenModal(_hsModalCtx.r,_hsModalCtx.opts)});
 // iOS Safari: <link rel=manifest> start_url overrides the current URL on Add to Home Screen — remove it so ?r=…#d=… is what gets pinned.
 // v1.2.5: keep a manifest WITHOUT start_url on iOS → Safari pins the CURRENT URL (with ?child=1&share=1&r=&d=) and opens standalone.
 function ensureStaticManifest(){let m=$('manifest');if(!m){m=document.createElement('link');m.rel='manifest';m.id='manifest';document.head.appendChild(m)}if(m.getAttribute('href')!=='manifest.webmanifest')m.href='manifest.webmanifest'}
@@ -167,6 +167,8 @@ function renderVoiceControl(box,clipId,label,opts){
     await window.VoiceClips.save(cid,res.blob,res.durationMs);
     clipId=cid;
     haptic('light');
+   }else if(res&&res.error){
+    toast(res.error==='permission'?'Please allow microphone access to record voice.':'Could not start voice recording on this device.');
    }
    draw();
   };
@@ -226,6 +228,8 @@ function kidHi(){const nm=spokenKidName(activeKid())||'',p=dayPart(),EN=I18N.en,
   const tod=RS[k]||RS.todHi||EN[k]||EN.todHi||'Hi';
   return nm?(tod+', '+nm+'!'):(tod+'!')}
 function childHome(){migrateChildMode();applyLang();scrubSendButtons();paintVer();
+  // v1.3.4 (#5/#6): bind multi-routine shared page to the all-routines manifest so "Add all routines" never installs a single routine
+  if(!NATIVE&&!/[?&]install=1(?:&|$)/.test(location.search))setHeadFor(null,{all:true});
   $('childGreet').textContent=kidHi();
   const box=$('childList');box.innerHTML='';
   const list=sharedList();
@@ -234,11 +238,12 @@ function childHome(){migrateChildMode();applyLang();scrubSendButtons();paintVer(
     const b=document.createElement('button');b.className='big childStart';
     b.style.background=r.color||'#4f46e5';b.innerHTML=`<span>${esc(r.emoji||'⭐')} ${esc(r.name||'')}</span>`+(r.sched&&r.sched.on&&r.sched.time?`<span class="schedBadge">⏰ ${esc(fmtTime12(r.sched.time))}</span>`:'');
     b.onclick=()=>start(r.id,'childHome');row.appendChild(b);
-    if(!isStandalone()){const hs=document.createElement('button');hs.type='button';hs.className='childHsBtn';
+    // v1.3.4 (#4): always render Add to Home Screen buttons on web shared pages (even if opened inside an installed PWA)
+    if(!NATIVE){const hs=document.createElement('button');hs.type='button';hs.className='childHsBtn';
       hs.textContent='📲';hs.title=t('pin')||'Add to home screen';hs.setAttribute('aria-label','Add '+(r.name||'routine')+' to home screen');
       hs.onclick=()=>triggerAddToHomeScreen(r);row.appendChild(hs)}
     box.appendChild(row)});
-  if(list.length&&!isStandalone()){const wrap=document.createElement('div');wrap.className='childHsAllWrap';
+  if(list.length&&!NATIVE){const wrap=document.createElement('div');wrap.className='childHsAllWrap';
     const allB=document.createElement('button');allB.type='button';allB.id='addAllHsBtn';allB.className='childHsAllBtn';
     allB.textContent='📲 Add all routines to home screen';
     allB.onclick=()=>triggerAddToHomeScreen(null,{all:true});wrap.appendChild(allB);box.appendChild(wrap)}
@@ -299,16 +304,17 @@ function home(){if(isChildMode())return childHome();markParentDevice();syncHomeU
  if(hasKids){let mig=false;const firstKid=kAll[0].id;Object.values(R).forEach(r=>{if(r&&!r.kid){r.kid=firstKid;mig=true}});if(mig)LS.set('routines',R)}
  const curR=hasKids?Object.values(R).filter(r=>r&&r.kid===activeKid()):[];
  $('rlist').innerHTML='';
+ if(hasKids||Object.keys(R).length)LS.set('setupDone',true);
  if(!hasKids){
   $('newR').hidden=true;
-  $('rlist').innerHTML=`<div class="emptyState" id="emptyProfiles"><p>No profiles created yet</p><button type="button" class="big" id="emptyAddKid">＋ ${esc(t('addKid'))}</button></div>`;
+  $('rlist').innerHTML=`<div class="emptyState" id="emptyProfiles"><p>No profiles created yet. Add a person to start creating routines.</p><button type="button" class="big" id="emptyAddKid">＋ ${esc(t('addKid'))}</button></div>`;
   $('emptyAddKid').onclick=()=>openAddPersonModal();
  }else{
   $('newR').hidden=false;
   curR.forEach(r=>{const d=document.createElement('div');d.className='rrow';
    const sb=r.sched&&r.sched.on&&r.sched.time?`<span class="schedBadge">⏰ ${esc(fmtTime12(r.sched.time))}</span>`:'';
-   d.innerHTML=`<button class="rbtn" style="background:${r.color}"><span>${r.emoji} ${esc(r.name)}</span>${sb}</button><button class="s" title="edit" aria-label="Edit ${esc(r.name)}">✏️</button><button class="s" title="Add to home screen" aria-label="Add ${esc(r.name)} to home screen">📲</button><button class="s delR" title="Delete" aria-label="Delete ${esc(r.name)}">🗑</button>`;
-   const b=d.querySelectorAll('button');b[0].onclick=()=>canRun()?start(r.id,'home'):show('paywall');b[1].onclick=()=>openEditor(r.id);b[2].onclick=()=>triggerAddToHomeScreen(r);b[3].onclick=()=>deleteRoutine(r);
+   d.innerHTML=`<button class="rbtn" style="background:${r.color}"><span>${r.emoji} ${esc(r.name)}</span>${sb}</button><button class="s" title="edit" aria-label="Edit ${esc(r.name)}">✏️</button><button class="s shareR" title="Share routine" aria-label="Share ${esc(r.name)}">📤</button><button class="s" title="Add to home screen" aria-label="Add ${esc(r.name)} to home screen">📲</button><button class="s delR" title="Delete" aria-label="Delete ${esc(r.name)}">🗑</button>`;
+   const b=d.querySelectorAll('button');b[0].onclick=()=>canRun()?start(r.id,'home'):show('paywall');b[1].onclick=()=>openEditor(r.id);b[2].onclick=()=>sendToChild(r,{single:true});b[3].onclick=()=>triggerAddToHomeScreen(r);b[4].onclick=()=>deleteRoutine(r);
    $('rlist').appendChild(d)});
  }
  renderRecentCompletions();renderFamilyVoice(hasKids);renderCaregiverSettings(hasKids);
@@ -386,6 +392,7 @@ function renderKids(){const k=kids(),a=activeKid(),bar=$('kidBar'),hasR=Object.k
     if($('city'))$('city').value='';
     if($('cgName'))$('cgName').value='';
     if($('cgContact'))$('cgContact').value='';
+    LS.set('setupDone',true); // v1.3.4 (#9): stay on Home after reopening when last profile is deleted
    }
    saveR(R);syncAllSchedules(false);home()}}
  $('addKid').onclick=()=>openAddPersonModal()}
@@ -420,14 +427,18 @@ function template(type){const s=S();const mk=(arr,em,on)=>arr.map((x,n)=>x.weath
 function makeRoutine(type,items){const s=S();return {id:'r'+Date.now().toString(36),kid:activeKid(),name:{morning:t('schoolM'),bedtime:s.bName,homework:t('afterSchool')}[type]||t('makeOwn'),
  emoji:{morning:'☀️',bedtime:'🌙',homework:'📚'}[type]||'⭐',color:{morning:'#f97316',bedtime:'#1e3a8a',homework:'#16a34a'}[type]||'#7c3aed',lang:L,calm:type==='bedtime',doneBy:'',
  steps:items.filter(x=>x.on&&(x.weather?setting('weather',true):true)).map(x=>{const y=clone(x);delete y.on;return y})}}
-function quickStart(){const r=makeRoutine('morning',template('morning'));const R=allR();R[r.id]=r;saveR(R);if(!SUB.hasAccess()&&Object.keys(R).length>1)return show('paywall');start(r.id)}
+function quickStart(){LS.set('setupDone',true);const r=makeRoutine('morning',template('morning'));const R=allR();R[r.id]=r;saveR(R);if(!SUB.hasAccess()&&Object.keys(R).length>1)return show('paywall');start(r.id)}
 function micBtn(input){if(!(NATIVE||window.SpeechRecognition||window.webkitSpeechRecognition))return '';return `<button class="mic" data-for="${input}">🎤</button>`}
 function wireMics(){document.querySelectorAll('#obBody .mic').forEach(b=>b.onclick=async()=>{b.disabled=true;const v=await Speech.dictate(S().tts);b.disabled=false;if(v){const i=$(b.dataset.for);i.value=(b.dataset.for==='rnIn'||b.dataset.for==='ownIn')?capFirst(v.trim()):v;i.dispatchEvent(new Event('input'));if(b.dataset.for==='ownIn')$('ownAdd').click()}})}
 const dayNames=()=>[...Array(7)].map((_,d)=>new Intl.DateTimeFormat(L,{weekday:'short'}).format(new Date(2024,0,7+d)));
 const tag=x=>[x.wait?Math.round(x.wait/60)+' '+t('minutes')+(x.nag?' 🔔':''):'',x.days?x.days.map(d=>dayNames()[d]).join(' '):''].filter(Boolean).join(' · ');
 function renderOb(){const B=$('obBody'),p=wiz.page,s=S();applyLang();
  const idx=wiz.pages?wiz.pages.indexOf(p):0,n=wiz.pages?wiz.pages.length:1;$('obProg').textContent=wiz.single?'':t('progress',{a:idx+1,b:n});$('obDots').innerHTML=`<i style="width:${(idx+1)/n*100}%"></i>`;
- $('obBack').style.visibility=(wiz.single||idx<=0)?'hidden':'visible';
+ const navEl=document.querySelector('#ob .nav'),hideBack=!!(wiz.single||idx<=0);
+ if(navEl)navEl.hidden=(p==='pick'&&hideBack);
+ $('obBack').style.visibility=hideBack?'hidden':'visible';
+ $('obBack').classList.toggle('pickBack',p==='pick'&&!hideBack);
+ $('obBack').textContent=(p==='pick'&&!hideBack)?'← Back':'←';
  paintObNext();
  const choice=(arr,cur,key)=>arr.map(([v,l])=>`<button class="choice${cur===v?' on':''}" data-v="${v}" data-k="${key}">${esc(l)}</button>`).join('');
  if(p==='device')B.innerHTML=`<div class="q">${esc(t('obDevice'))}</div>${choice([['ios','📱 '+t('iphone')],['android','🤖 '+t('android')]],wiz.device,'device')}<p class="muted">${esc(t('detected',{d:wiz.device==='ios'?'iPhone':'Android'}))}</p>`;
@@ -480,7 +491,7 @@ $('obNext').onclick=()=>{const p=wiz.page;
  if(p==='steps'){if(!wiz.items.some(x=>x.on))return;const keep=(wiz.draft&&wiz.draftType===wiz.type)?wiz.draft:null;wiz.draft=makeRoutine(wiz.type,wiz.items);wiz.draftType=wiz.type;if(keep){wiz.draft.id=keep.id;if(wiz.customName)wiz.draft.name=keep.name;if(wiz.customEmoji)wiz.draft.emoji=keep.emoji;if(wiz.customColor)wiz.draft.color=keep.color;wiz.draft.doneBy=keep.doneBy}}
  if(p==='look'&&wiz.draft){wiz.draft.name=capFirst((wiz.draft.name||'').trim())||t('makeOwn')}
  if(p==='prefs'&&$('kidIn')){const vr=validatePersonName($('kidIn').value),err=$('kidInErr');if(!vr.ok){$('kidIn').classList.add('inputErr');if(err){err.textContent=vr.error;err.hidden=false}$('kidIn').focus();return}setKidName(vr.value)}
- if(isCreatePage(p)&&wiz.draft){ensureKidNamed(activeKid());wiz.draft.kid=activeKid();const R=allR();wiz.draft.name=capFirst((wiz.draft.name||'').trim())||t('makeOwn');R[wiz.draft.id]=wiz.draft;saveR(R);OB_R=wiz.draft;syncHomeUrl(wiz.draft)}
+ if(isCreatePage(p)&&wiz.draft){LS.set('setupDone',true);ensureKidNamed(activeKid());wiz.draft.kid=activeKid();const R=allR();wiz.draft.name=capFirst((wiz.draft.name||'').trim())||t('makeOwn');R[wiz.draft.id]=wiz.draft;saveR(R);OB_R=wiz.draft;syncHomeUrl(wiz.draft)}
  wiz.page=wiz.pages[wiz.pages.indexOf(p)+1];renderOb()};
 // ---------- children ----------
 function kids(){let k=LS.get('kids',null);if(k===null){k=[{id:'k1',name:setting('kid','')}];LS.set('kids',k);LS.set('kidActive','k1')}return Array.isArray(k)?k:[]}
@@ -547,12 +558,14 @@ function childPinUrl(r,packed){r=r||primaryRoutine();const base=location.origin+
   // Prefer the parent's compressed pack (short URL → iOS pins it intact)
   const d=packed||LS.get('pin_'+r.id,null)||encodePack(packSetup(r,true));
   return base+'?child=1&share=1&r='+encodeURIComponent(r.id)+'&d='+encodeURIComponent(d)}
-// v1.2.19: individual routine home-screen install URL targets ONLY that single routine (never opens all routines)
+// v1.2.19 + v1.3.4: individual routine home-screen install URL targets ONLY that single routine (never opens all routines)
 function singlePinUrl(r){const base=location.origin+location.pathname;
   if(!r)return base;
   const d=encodePack(packSetup(r,false));
   const pre=(isChildMode()||LS.get('seenShare',false))?'child=1&share=1&':'';
   return base+'?'+pre+'single=1&r='+encodeURIComponent(r.id)+'&d='+encodeURIComponent(d)}
+function singleInstallUrl(r){const u=singlePinUrl(r);return u+(u.includes('?')?'&':'?')+'install=1'}
+function allInstallUrl(){const first=sharedList()[0]||primaryRoutine();const u=childPinUrl(first);return u+(u.includes('?')?'&':'?')+'install=all'}
 const PUBLIC_BASE='https://digimaa.app/';
 function shareChildUrl(r,packed){r=r||primaryRoutine();if(!r)return PUBLIC_BASE+'?child=1';
   const d=packed||encodePack(packSetup(r));
@@ -563,8 +576,10 @@ function toast(msg){let el=$('toast');if(!el){el=document.createElement('div');e
 function resolveShareRoutine(r){r=r||OB_R||primaryRoutine();if(!r)return null;
   try{const live=allR()[r.id];if(live)r=live}catch(e){}
   if(!r.steps||!r.steps.length)return null;return r}
-async function sendToChild(r){markParentDevice();r=resolveShareRoutine(r);if(!r){toast(t('bringHelp'));return}
-  const packed=await encodePackZ(packSetup(r,true));
+async function sendToChild(r,opts){markParentDevice();opts=opts||{};const singleOnly=!!opts.single;
+  r=resolveShareRoutine(r);if(!r){toast(t('bringHelp'));return}
+  // v1.3.4 (#3/#11): single-routine share packs ONLY that routine; profile-level share packs all routines for that profile
+  const packed=await encodePackZ(packSetup(r,!singleOnly));
   const url=shareChildUrl(r,packed);
   if(/#d=/.test(url)){toast('Update DigiMaa (v'+APP_VER+') — old link format');return}
   if(url.length>2200)console.warn('DigiMaa share URL long',url.length);
@@ -577,18 +592,25 @@ async function sendToChild(r){markParentDevice();r=resolveShareRoutine(r);if(!r)
 function primaryRoutine(){const R=allR();let kid=null;try{kid=activeKid()}catch(e){}
   const list=Object.values(R).filter(r=>r&&(kid?r.kid===kid:!r.kid));return list[0]||null}
 function pinUrlKeep(r){try{const u=new URL(location.href);return !!r&&u.searchParams.get('child')==='1'&&u.searchParams.get('r')===r.id&&!!u.searchParams.get('d')}catch(e){return false}}
-function syncHomeUrl(r){if(NATIVE||isStandalone())return;r=r||primaryRoutine();
+function syncHomeUrl(r){if(NATIVE||isStandalone())return;
+ // v1.3.4 (#5/#6): never let a queued saveR()->syncHomeUrl() clobber a dedicated single-routine or all-routines install manifest/URL!
+ if(/[?&](?:install=(?:1|all)|single=1)(?:&|$)/.test(location.search))return;
+ r=r||primaryRoutine();
  if(!r){if(!/\?r=/.test(location.search)&&!/#d=/.test(location.hash))return;history.replaceState(null,'',location.pathname);setHeadFor(null);return}
  // Never strip child=1/share=1 — iOS Add-to-Home-Screen pins whatever URL is showing
  const pinChild=isChildMode()||!!LS.get('seenShare',false)||/[?&](child|share)=1/.test(location.search);
- if(pinChild&&pinUrlKeep(r)){setHeadFor(r);return}
- const url=pinChild?childPinUrl(r):launchUrl(r);
+ if(pinChild){
+  if(!pinUrlKeep(r)){const url=childPinUrl(r);if(location.href!==url)history.replaceState(null,'',url)}
+  setHeadFor(null,{all:true});return
+ }
+ const url=launchUrl(r);
  if(location.href!==url)history.replaceState(null,'',url);setHeadFor(r)}
 function iconDataUrl(r,size=180){const c=document.createElement('canvas');c.width=c.height=size;const g=c.getContext('2d');g.fillStyle=r.color||'#4f46e5';g.fillRect(0,0,size,size);
  g.font=`${size*.6}px serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(r.emoji||'⭐',size/2,size*.55);return c.toDataURL('image/png')}
 function setHeadFor(r,opts){opts=opts||{};const isAll=!!opts.all,isSingle=!!opts.single;
  document.title=(!isAll&&r)?r.name:'DigiMaa';if($('appTitle'))$('appTitle').content=(!isAll&&r)?r.name:'DigiMaa';
  if($('touchIcon'))$('touchIcon').href=(!isAll&&r)?iconDataUrl(r,180):'icon-192.png';
+ _manifestMode=isAll?'all':(r&&isSingle?'single:'+r.id:(r?'routine:'+r.id:'default'));
  if(IOS_UA){ensureStaticManifest();return}
  let man=$('manifest');if(!man){man=document.createElement('link');man.rel='manifest';man.id='manifest';document.head.appendChild(man)}
  if(isAll){const first=sharedList()[0]||primaryRoutine();
@@ -609,10 +631,13 @@ function importSetup(data,id,asChild,opts){opts=opts||{};if(!data||!data.r)retur
    R[rid].kid=c.id;LS.set('kidActive',c.id)}
   // v1.2.15: the link's list replaces every routine that came from an earlier link (deleted or duplicate ones disappear).
   // Routines this device made itself are never touched.
-  if(Array.isArray(data.rs)&&data.rs.length&&R[rid]&&R[rid].fromShare){const ids=new Set([rid]),kidId=R[rid].kid;
-   data.rs.forEach(x=>{if(!x||!x.id)return;ids.add(x.id);if(x.id===rid)return;const y=clone(x);y.fromShare=true;if(data.kidName)y.kid=kidId;R[x.id]=y});
-   Object.keys(R).forEach(k=>{if(!ids.has(k)&&R[k]&&R[k].fromShare)delete R[k]});
-   LS.set('shareIds',[...ids])}
+  if(Array.isArray(data.rs)&&data.rs.length&&R[rid]&&R[rid].fromShare){
+   // v1.3.4 (#10): preserve the exact routine order from data.rs instead of forcing rid to index 0
+   const orderedIds=[],idSet=new Set(),kidId=R[rid].kid;
+   data.rs.forEach(x=>{if(!x||!x.id||idSet.has(x.id))return;idSet.add(x.id);orderedIds.push(x.id);if(x.id===rid)return;const y=clone(x);y.fromShare=true;if(data.kidName)y.kid=kidId;R[x.id]=y});
+   if(!idSet.has(rid)){idSet.add(rid);orderedIds.push(rid)}
+   Object.keys(R).forEach(k=>{if(!idSet.has(k)&&R[k]&&R[k].fromShare)delete R[k]});
+   LS.set('shareIds',orderedIds)}
   else if(R[rid]&&R[rid].fromShare&&!opts.single){
    Object.keys(R).forEach(k=>{if(k!==rid&&R[k]&&R[k].fromShare)delete R[k]});
    LS.set('shareIds',[rid])}
@@ -632,29 +657,38 @@ function showBringOver(){applyLang();show('bring');$('bringIn').value='';$('brin
   if(!data||!data.r){alert(t('bringHelp'));return}
   importSetup(data,data.r.id);home();if(canRun())start(data.r.id)}}
 function showHSAfterSave(r){if(!r)return home();if(NATIVE||isStandalone())return home();OB_R=r;wiz={page:'hs',single:true};show('ob');renderOb()}
-function openHomeScreenModal(r,opts){opts=opts||{};const isAll=!!opts.all;
+function openHomeScreenModal(r,opts){opts=opts||{};const isAll=!!opts.all;_hsModalCtx={r,opts};
  let m=$('hsModal');if(m)m.remove();m=document.createElement('div');m.id='hsModal';m.className='askBox';
  m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');
  const title=isAll?'Add all routines to home screen':t('homeTitle',{r:(r&&r.name)||'DigiMaa'});
  const iconHtml=isAll?'<div class="bigicon" style="background:#4f46e5">⭐</div>':`<div class="bigicon" style="background:${(r&&r.color)||'#4f46e5'}">${(r&&r.emoji)||'⭐'}</div>`;
+ const expectedMode=isAll?'all':(r?'single:'+r.id:'default');
+ const canPrompt=!NATIVE&&!isStandalone()&&deferredPrompt&&_manifestMode===expectedMode;
  let body='';
  if(PLATFORM==='android'&&!isAll&&r&&NP('RoutineShortcuts')){
   body=`<p>${esc(t('hsNativeA',{r:r.name}))}</p><button type="button" class="big" id="hsModalPin">📲 ${esc(t('pin'))}</button>`;
  }else if(PLATFORM==='ios'&&!isAll&&r){
   body=`<p>${esc(t('hsNativeI',{r:r.name}))}</p><code id="hsModalLnk">digimaa://run?r=${r.id}</code><button type="button" id="hsModalCp">${esc(t('copyLink'))}</button>`;
  }else if(isStandalone()){
-  body=`<p class="muted">${esc(t('hsAlready'))}</p>`;
+  const targetUrl=isAll?allInstallUrl():singleInstallUrl(r);
+  body=`<p>${esc(isAll?'Open this link in Chrome or Safari, then tap “Add to Home screen” to install all routines.':'Open this routine in Chrome or Safari, then tap “Add to Home screen” to add a shortcut for '+((r&&r.name)||'this routine')+'.')}</p><a class="big" style="text-align:center;text-decoration:none" href="${esc(targetUrl)}" target="_blank" rel="noopener">🌐 Open in browser</a>`;
  }else if(IOS_UA){
   const lead=isAll?'Add all your DigiMaa routines to your Home Screen:':t('hsIOSTitle',{r:(r&&r.name)||'DigiMaa'});
   body=`<div class="hsGuide"><p class="hsLead">${esc(lead)}</p><ol class="hsSteps"><li><div class="hsIcon share" aria-hidden="true"><svg viewBox="0 0 24 24" width="36" height="36"><path fill="#4f46e5" d="M12 3l4 4h-3v8h-2V7H8l4-4zm-7 14h14v2H5v-2z"/></svg></div><div>${esc(t('hsIOS1'))}</div></li><li><div class="hsIcon">＋⬜</div><div>${esc(t('hsIOS2'))}</div></li><li><div class="hsIcon">✓</div><div>${esc(t('hsIOS3'))}</div></li></ol></div>`;
- }else if(deferredPrompt){
+ }else if(canPrompt){
   body=`<p>${esc(title)}</p><button type="button" class="big" id="hsModalInstall">📲 ${esc(t('hsAdd'))}</button>`;
  }else{
   body=`<p>${esc(isAll?'In your browser menu (⋮), tap “Add to Home screen” (or “Install app”) to access all your routines in one tap.':t('hsAndroidGuide',{r:(r&&r.name)||'DigiMaa'}))}</p>`;
  }
  m.innerHTML=`<div class="askIn hsModalIn"><div class="hsModalHead"><h3>${esc(title)}</h3><button type="button" class="hsCloseBtn" id="hsModalX" aria-label="Close">✕</button></div>${iconHtml}${body}<button type="button" class="big askNo" id="hsModalClose">Close</button></div>`;
  document.body.appendChild(m);
- const close=()=>m.remove();
+ const close=()=>{_hsModalCtx=null;m.remove();
+  // When leaving an ?install=1 or ?install=all URL, restore the clean child/home URL
+  if(!NATIVE&&/[?&]install=(?:1|all)(?:&|$)/.test(location.search)){
+   const first=sharedList()[0]||primaryRoutine();
+   if(isChildMode()&&first){history.replaceState(null,'',childPinUrl(first));setHeadFor(null,{all:true})}
+   else if(first){history.replaceState(null,'',launchUrl(first));setHeadFor(first)}
+  }};
  $('hsModalX').onclick=close;$('hsModalClose').onclick=close;
  m.onclick=e=>{if(e.target===m)close()};
  if($('hsModalPin'))$('hsModalPin').onclick=()=>{NP('RoutineShortcuts').pin({id:r.id,label:r.name,emoji:r.emoji,color:r.color}).then(()=>{close();toast('Added to home screen!')}).catch(e=>alert(e.message||e))};
@@ -662,18 +696,34 @@ function openHomeScreenModal(r,opts){opts=opts||{};const isAll=!!opts.all;
  if($('hsModalInstall'))$('hsModalInstall').onclick=async()=>{if(!deferredPrompt)return;deferredPrompt.prompt();try{await deferredPrompt.userChoice}catch(e){}deferredPrompt=null;close()}}
 async function triggerAddToHomeScreen(r,opts){opts=opts||{};const isAll=!!opts.all;
  if(!isAll&&r){
-  setHeadFor(r,{single:true});
-  if(!NATIVE){history.replaceState(null,'',singlePinUrl(r))}
   if(PLATFORM==='android'&&NP('RoutineShortcuts')){
    try{await NP('RoutineShortcuts').pin({id:r.id,label:r.name,emoji:r.emoji,color:r.color});return}
    catch(e){openHomeScreenModal(r,{all:false});return}}
- }else if(isAll){
-  setHeadFor(null,{all:true});
-  const first=sharedList()[0];if(!NATIVE&&first)history.replaceState(null,'',childPinUrl(first));
+  if(!NATIVE&&!IOS_UA&&!isStandalone()){
+   // v1.3.4 (#5): Chrome binds beforeinstallprompt to the manifest present at initial page load.
+   // Navigate to a dedicated single-routine install URL so Chrome loads ONLY this routine's manifest!
+   const expected='single:'+r.id;
+   if(_manifestMode!==expected||!deferredPrompt){
+    if(!/[?&]install=1(?:&|$)/.test(location.search)||new URLSearchParams(location.search).get('r')!==r.id){
+     location.assign(singleInstallUrl(r));return
+    }
+   }
+  }
+  setHeadFor(r,{single:true});
+  if(!NATIVE&&!isStandalone()&&deferredPrompt&&_manifestMode==='single:'+r.id){
+   try{deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;return}catch(e){deferredPrompt=null}}
+  openHomeScreenModal(r,{all:false});return
  }
- if(!NATIVE&&deferredPrompt){
-  try{deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;return}catch(e){deferredPrompt=null}}
- openHomeScreenModal(r,{all:isAll})}
+ // All routines install (#6)
+ if(!NATIVE&&!IOS_UA&&!isStandalone()){
+  if(_manifestMode==='all'&&deferredPrompt){
+   try{deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;return}catch(e){deferredPrompt=null}}
+  if(!/[?&]install=all(?:&|$)/.test(location.search)){
+   location.assign(allInstallUrl());return
+  }
+ }
+ setHeadFor(null,{all:true});
+ openHomeScreenModal(null,{all:true})}
 function renderHS(B,r){const dev=setting('device',wiz.device||(IOS_UA?'ios':'android'));setHeadFor(r);
  // Keep child=1(+pack) in the URL so iOS Add-to-Home-Screen pins child mode into standalone storage
  const pinChild=!!(isChildMode()||wiz.child||wiz.share||/[?&](child|share)=1/.test(location.search));
@@ -708,10 +758,11 @@ function renderHS(B,r){const dev=setting('device',wiz.device||(IOS_UA?'ios':'and
  if($('installBtn'))$('installBtn').onclick=async()=>{if(!deferredPrompt)return;deferredPrompt.prompt();try{await deferredPrompt.userChoice}catch(e){}deferredPrompt=null;$('installBtn').hidden=true};
  if($('copyCodeBtn'))$('copyCodeBtn').onclick=copyRoutineCode;
  if($('notNow'))$('notNow').onclick=()=>{wiz={};home()};
- if($('sendChildHS'))$('sendChildHS').onclick=()=>sendToChild(r);
+ if($('sendChildHS'))$('sendChildHS').onclick=()=>sendToChild(r,{single:true});
  $('openR').onclick=()=>{if(!canRun())return show('paywall');if(isChildMode())return childHome();start(r.id,'ob')}}
 // ---------- launching straight into a routine ----------
 async function routeLaunch(url){const{id,data,share,child,single}=await extractPack(url);
+ const installMode=(()=>{try{return new URL(url,location.origin).searchParams.get('install')||''}catch(e){return ''}})();
  try{const dq=new URL(url,location.origin).searchParams.get('d');const pid=id||(data&&data.r&&data.r.id);if(!single&&dq&&pid&&data&&data.r&&dq.length<4000)LS.set('pin_'+pid,dq)}catch(e){}
  // Standalone child icon whose link carried nothing usable → friendly message, never paste
  if((child||share)&&!(data&&data.r)&&!Object.keys(allR()).length&&(NATIVE||isStandalone())){enableChildMode();showAskResend();return true}
@@ -731,6 +782,18 @@ async function routeLaunch(url){const{id,data,share,child,single}=await extractP
  const r=allR()[rid];if(!r)return false;
  if(imported||share)try{sessionStorage.setItem('dmShareImport',rid)}catch(e){}
  if(!canRun()){show('paywall');return true}
+ // v1.3.4 (#5/#6): dedicated install URLs set the exact manifest synchronously before beforeinstallprompt fires
+ if(installMode==='1'&&single){
+  if(wantChild)enableChildMode();
+  setHeadFor(r,{single:true});
+  if(isChildMode())childHome();else home();
+  setHeadFor(r,{single:true}); // keep single-routine manifest active after rendering background list
+  openHomeScreenModal(r,{all:false});return true}
+ if(installMode==='all'){
+  if(wantChild)enableChildMode();
+  setHeadFor(null,{all:true});
+  childHome();
+  openHomeScreenModal(null,{all:true});return true}
  // v1.2.19: Individual routine Home Screen icon (?single=1) opens straight into that single routine!
  if(single){
   if(wantChild)enableChildMode();
@@ -740,6 +803,7 @@ async function routeLaunch(url){const{id,data,share,child,single}=await extractP
  if(share||child||imported||!!data||isChildMode()){
   enableChildMode();
   if(!NATIVE&&!pinUrlKeep(r))history.replaceState(null,'',childPinUrl(r));
+  setHeadFor(null,{all:true});
   childHome();return true}
  // Standalone / native parent pin → start directly
  if(NATIVE||isStandalone()){start(rid);return true}
@@ -752,11 +816,24 @@ let TEMP_C=null;
 function regionFromDevice(){for(const l of [...(navigator.languages||[]),navigator.language,Intl.DateTimeFormat().resolvedOptions().locale]){try{const r=new Intl.Locale(l).maximize().region;if(r&&/^[A-Z]{2}$/.test(r))return r}catch(e){}}return null}
 function useF(){const o=setting('tempUnit','auto');if(o==='F')return true;if(o==='C')return false;const ci=setting('city',null);const c=(ci&&ci.cc)||setting('country',null)||regionFromDevice();return F_COUNTRIES.includes(c)}
 function timeoutFetch(url,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(url,{signal:c.signal,credentials:'omit',referrerPolicy:'no-referrer'}).finally(()=>clearTimeout(t))}
+// v1.3.4 (#1): fetch JSON with CapacitorHttp native fallback so Android WebView never silently drops Open-Meteo requests
+async function fetchJson(url,ms){
+ try{
+  const r=await timeoutFetch(url,ms);
+  if(r&&r.ok)return await r.json();
+ }catch(e){}
+ const CH=NATIVE&&Cap&&Cap.Plugins&&Cap.Plugins.CapacitorHttp;
+ if(CH&&typeof CH.get==='function'){
+  const r=await CH.get({url,connectTimeout:ms,readTimeout:ms});
+  if(r&&r.status>=200&&r.status<300)return typeof r.data==='string'?JSON.parse(r.data):r.data;
+ }
+ throw new Error('fetch-failed');
+}
 const okCity=c=>c&&typeof c.name==='string'&&isFinite(c.lat)&&isFinite(c.lon)&&Math.abs(c.lat)<=90&&Math.abs(c.lon)<=180;
 function cityPack(){const c=setting('city',null);return okCity(c)?{n:c.name,a:c.lat,o:c.lon,c:c.cc||''}:null}
 function cityUnpack(p){const c=p&&{name:String(p.n||p.name||'').slice(0,80),label:String(p.n||p.name||'').slice(0,80),lat:+(p.a??p.lat),lon:+(p.o??p.lon),cc:/^[A-Z]{2}$/.test(p.c||p.cc||'')?(p.c||p.cc):''};return okCity(c)?c:null}
 async function findCity(name){const q=String(name||'').trim().slice(0,80);if(q.length<2)return null;
- const d=await (await timeoutFetch('https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&language='+encodeURIComponent(L)+'&name='+encodeURIComponent(q),6000)).json();
+ const d=await fetchJson('https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&language='+encodeURIComponent(L)+'&name='+encodeURIComponent(q),6000);
  const r=d&&d.results&&d.results[0];if(!r)return null;
  const c={name:q,label:[r.name,r.admin1,r.country].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(', '),lat:Math.round(r.latitude*100)/100,lon:Math.round(r.longitude*100)/100,cc:/^[A-Z]{2}$/.test(r.country_code||'')?r.country_code:''};
  return okCity(c)?c:null}
@@ -769,15 +846,33 @@ async function setCity(v){v=String(v||'').trim();const reqId=++_cityReq;
  if(reqId!==_cityReq)return;
  if(!c)return renderCity(t('cityNone'));LS.set('city',c);if(c.cc)LS.set('country',c.cc);TEMP_C=null;WX=null;renderCity();queueSyncUrl();getWeather()}
 // Forecast for the parent's city (cached 1 h). Cold → jacket, rain → raincoat/umbrella, hot → light clothes, sunscreen, water.
-let WX=null; // {at,key,t,tmax,rain}
+let WX=null,_wxFlight=null,_wxFlightKey=''; // {at,key,t,tmax,rain}
 const RAIN_CODES=[51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99];
 function parseWx(d){const c=d&&d.current,y=d&&d.daily;if(!c||typeof c.temperature_2m!=='number')return null;
  const pp=y&&y.precipitation_probability_max&&y.precipitation_probability_max[0],tm=y&&y.temperature_2m_max&&y.temperature_2m_max[0];
  return {t:c.temperature_2m,tmax:typeof tm==='number'?tm:c.temperature_2m,rain:(typeof pp==='number'&&pp>=50)||(+c.precipitation>0.1)||RAIN_CODES.includes(+c.weather_code)}}
-function getWeather(){const c=setting('city',null);if(!setting('weather',true)||!okCity(c)){WX=null;TEMP_C=null;return Promise.resolve(null)}
- const key=(+c.lat).toFixed(2)+','+(+c.lon).toFixed(2);if(WX&&WX.key===key&&Date.now()-WX.at<36e5)return Promise.resolve(WX);
- return timeoutFetch(`https://api.open-meteo.com/v1/forecast?latitude=${(+c.lat).toFixed(2)}&longitude=${(+c.lon).toFixed(2)}&current=temperature_2m,precipitation,weather_code&daily=temperature_2m_max,precipitation_probability_max&forecast_days=1&timezone=auto`,6000)
-  .then(r=>r.json()).then(d=>{const w=parseWx(d);if(w){WX=Object.assign(w,{at:Date.now(),key});TEMP_C=w.t}return WX}).catch(()=>null)}
+function getWeather(force){
+ if(typeof navigator!=='undefined'&&navigator.onLine===false){WX=null;TEMP_C=null;return Promise.resolve(null)}
+ const c=setting('city',null);if(!setting('weather',true)||!okCity(c)){WX=null;TEMP_C=null;return Promise.resolve(null)}
+ const key=(+c.lat).toFixed(2)+','+(+c.lon).toFixed(2);
+ if(!force&&WX&&WX.key===key&&Date.now()-WX.at<36e5)return Promise.resolve(WX);
+ if(_wxFlight&&_wxFlightKey===key)return _wxFlight;
+ const url=`https://api.open-meteo.com/v1/forecast?latitude=${(+c.lat).toFixed(2)}&longitude=${(+c.lon).toFixed(2)}&current=temperature_2m,precipitation,weather_code&daily=temperature_2m_max,precipitation_probability_max&forecast_days=1&timezone=auto`;
+ _wxFlightKey=key;
+ _wxFlight=(async()=>{
+  for(let attempt=0;attempt<2;attempt++){
+   try{
+    const d=await fetchJson(url,6000);
+    const w=parseWx(d);
+    if(w){WX=Object.assign(w,{at:Date.now(),key});TEMP_C=w.t;return WX}
+   }catch(e){}
+   if(attempt===0&&!(typeof navigator!=='undefined'&&navigator.onLine===false))await new Promise(r=>setTimeout(r,350));
+  }
+  return null;
+ })().finally(()=>{if(_wxFlightKey===key){_wxFlight=null;_wxFlightKey=''}});
+ return _wxFlight}
+window.addEventListener('online',()=>{getWeather(true)});
+window.addEventListener('offline',()=>{WX=null;TEMP_C=null});
 // ---------- runner ----------
 let R=null,RS=null,steps=[],i=0,active=false,paused=false,voice=false,tm=[],check,run=0;
 function weatherText(){if(!RS)return '';const w=WX;
@@ -793,7 +888,7 @@ const later=(ms,f)=>{const r=run;tm.push(setTimeout(()=>{if(active&&!paused&&r==
 const clr=()=>{tm.forEach(clearTimeout);tm=[];clearTimeout(check);if(typeof Chime!=='undefined')Chime.stop()};
 // Shower reminders keep the microphone listening like every other step so iPhone stays at the same (louder) volume level;
 // anything heard in the shower is ignored by heard()/userDone(), so Done still can't be triggered there (v1.2.10)
-async function shSay(x){const my=run;if(voice)await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.speak(x);if(voice&&active&&!paused&&my===run)Speech.listen()}
+async function shSay(x){const my=run;if(voice)await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.speak(x,{noCue:true});if(voice&&active&&!paused&&my===run)Speech.listen()}
 async function say(x,o,autoListen=true){const my=run;if(voice)await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.speak(x,o);if(autoListen&&voice&&active&&!paused&&!greetingPhase&&my===run)Speech.listen()}
 async function sayClip(clipId,fallbackText,o,autoListen=true){const my=run;if(voice)await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.playClipOrSpeak(clipId,fallbackText,o);if(autoListen&&voice&&active&&!paused&&!greetingPhase&&my===run)Speech.listen()}
 const pick=a=>a[Math.floor(Math.random()*a.length)];
@@ -823,6 +918,12 @@ async function showGreeting(autoAdv){clr();greetingPhase=true;i=0;paused=false;f
  try{await sayClip(gClip,greet,null,false)}catch(e){}
  if(autoAdv&&active&&!paused&&run===my&&greetingPhase)later(350,go)}
 async function start(id,from){const r=allR()[id];if(!r)return home();
+ // v1.3.4 (#1): if parent typed a city and immediately started a routine before debounce settled, resolve it now
+ const cityInp=$('city');
+ if(cityInp&&cityInp.value&&cityInp.value.trim()){
+  const typed=cityInp.value.trim(),curC=setting('city',null);
+  if(!okCity(curC)||curC.name.toLowerCase()!==typed.toLowerCase()){try{clearTimeout(_cityDeb);await Promise.race([setCity(typed),new Promise(res=>setTimeout(res,2500))])}catch(e){}}
+ }
  runFrom=from||(!$('ob').hidden?'ob':!$('childHome').hidden?'childHome':'home');
  R=r;RS=SL(r.lang||L);Speech.lang=RS.tts;voice=setting('mode','touch')==='voice';
  document.documentElement.dir=RS.rtl?'rtl':'ltr';Speech.unlock();if(typeof Chime!=='undefined')Chime.unlock();getWeather();show('run');$('rname').textContent=r.emoji+' '+r.name;$('status').textContent='';
@@ -905,6 +1006,8 @@ function checkMs(){const base=(+setting('checkin',120))*1000;if(!base||typeof Ad
 const Chime={a:null,urls:{},last:'',
  // Tiny generated WAVs (no downloads). Volume is baked into the samples because iPhone ignores <audio>.volume.
  SOUNDS:{
+  // v1.3.4 (#7): very soft, warm low-mid listening cue (~440-523 Hz, 120ms) played once right after a spoken prompt
+  listen:[0.12,t=>(Math.sin(2*Math.PI*440*t)*Math.exp(-t*18)+0.55*Math.sin(2*Math.PI*523.25*t)*Math.exp(-Math.max(0,t-0.035)*22))*(t<0.01?t/0.01:1)*Math.max(0,1-t/0.12)],
   soft:[1.1,t=>Chime.notes(t,[880,1175])],
   strong:[1.4,t=>Chime.notes(t,[784,988,1319])],
   bell:[1.6,t=>[1,2.76,5.4].reduce((x,m,j)=>x+Math.sin(2*Math.PI*660*m*t)*Math.exp(-t*(2+j*2))/(j+1),0)],
@@ -924,10 +1027,12 @@ const Chime={a:null,urls:{},last:'',
  // One <audio> element, unlocked on the Start tap, then re-used for every sound (follows the media volume like the voice)
  unlock(){try{const a=this.el();a.src=this.url('soft',.2);a.muted=true;const p=a.play();p&&p.then(()=>{a.pause();a.currentTime=0;a.muted=false}).catch(()=>{a.muted=false})}catch(e){}},
  play(kind,vol){try{const a=this.el();a.muted=false;a.src=this.url(kind,vol==null?1:vol);const p=a.play();p&&p.catch(()=>{})}catch(e){}},
+ playListenCue(){return new Promise(res=>{try{this.play('listen',.35)}catch(e){}setTimeout(res,130)})},
  stop(){try{if(this.a)this.a.pause()}catch(e){}},
  // Nag mode: a different sound than last time, at a random volume (35–100%)
  random(){const ks=['soft','strong','bell','whistle','drum','ding','boing'].filter(k=>k!==this.last);const k=ks[Math.floor(Math.random()*ks.length)];this.last=k;
   this.play(k,.35+Math.random()*.65);return k}};
+Speech.onBeforeFirstListen=()=>Chime.playListenCue();
 const nagLang=()=>String((RS&&RS.tts)||'en').slice(0,2).toLowerCase();
 const NS=k=>(RS&&RS[k]!=null)?RS[k]:(typeof I18N!=='undefined'&&I18N.en[k]!=null?I18N.en[k]:null);
 function nagWho(){try{return String(spokenKidName((R&&R.kid)||activeKid())||'').trim()}catch(e){return''}}
@@ -978,7 +1083,10 @@ function startNag(me,r,delayFirst){clearTimeout(check);stepTimer.idx=me;stepTime
 async function step(intro,isResume,opts){clr();run++;_lastNegAt=0;greetingPhase=false;if(i>=steps.length)return finish();
  const x=steps[i],me=i,r=run;opts=opts||{};
  if(!isResume||stepTimer.idx!==me){const wMs=(typeof x==='object'&&+x.wait>0)?(+x.wait)*1000:0;stepTimer={idx:me,totalMs:wMs,startedAt:0,remainingMs:wMs,nagActive:false}}
- if(x&&x.weather&&!WX&&okCity(setting('city',null))){try{await Promise.race([getWeather(),new Promise(res=>setTimeout(res,2000))])}catch(e){}if(i!==me||r!==run||!active||paused)return}
+ if(x&&x.weather&&okCity(setting('city',null))){
+  if(typeof navigator!=='undefined'&&navigator.onLine===false){WX=null;TEMP_C=null}
+  else if(!WX){try{await Promise.race([getWeather(true),new Promise(res=>setTimeout(res,5000))])}catch(e){}if(i!==me||r!==run||!active||paused)return}
+ }
  const txt=T(x)||'…',ad=typeof x==='object'&&x.auto===true&&!nagOn(x);setStepText(txt,false);$('status').textContent='';bar();doneUI(x);renderTimerRing();adaptStart(x);
  if(x._sh)return runShower(me,r,intro);
  const stepText=ad?txt:stepPrompt(txt);
@@ -1238,7 +1346,7 @@ function armStandaloneUpdateChecks(){
  migrateChildMode(); // again after import flags
  await SUB.init();applyLang();paintVer();wireParentEscape();getWeather();
  if(isChildMode())scrubSendButtons();
- if(NATIVE&&NP('App')){NP('App').addListener('appUrlOpen',e=>routeLaunch(e.url));try{const u=await NP('App').getLaunchUrl();if(u&&u.url&&await routeLaunch(u.url))return}catch(e){}}
+ if(NATIVE&&NP('App')){NP('App').addListener('appUrlOpen',e=>routeLaunch(e.url));NP('App').addListener('appStateChange',st=>{if(st&&st.isActive)getWeather(true)});try{const u=await NP('App').getLaunchUrl();if(u&&u.url&&await routeLaunch(u.url))return}catch(e){}}
  if(NATIVE&&NP('LocalNotifications')){
   try{
    NP('LocalNotifications').addListener('localNotificationActionPerformed',ev=>{
@@ -1251,6 +1359,6 @@ function armStandaloneUpdateChecks(){
  if(launched)return;
  if(!Object.keys(allR()).length){
   if(isStandalone()&&isChildMode())return showAskResend();
-  return startWizard(false)}
+  if(!LS.get('setupDone',false))return startWizard(false)} 
  home();
 })();

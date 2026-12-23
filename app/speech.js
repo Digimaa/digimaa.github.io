@@ -1,10 +1,10 @@
 // Speech layer: native Capacitor plugins when running as an app, Web Speech API in the browser.
 const Cap=window.Capacitor,NATIVE=!!(Cap&&Cap.isNativePlatform&&Cap.isNativePlatform());
 const NP=n=>NATIVE&&Cap.Plugins&&Cap.Plugins[n];
-const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:false,_gen:0,_cooldownUntil:0,_lastText:'',
- // o (optional): {voice, pitch, rate}. Reminders use the default voice; without o everything is as before.
+const Speech={lang:'en-US',onHeard:null,onBeforeFirstListen:null,_rec:null,_on:false,_say:0,_speaking:false,_gen:0,_cooldownUntil:0,_lastText:'',_cueNeeded:false,
+ // o (optional): {voice, pitch, rate, noCue}. Reminders use the default voice; without o everything is as before.
  async speak(text,o){const id=++this._say;o=o||{};
-  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;this._consumed='';
+  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;this._consumed='';this._cueNeeded=false;
   if(NP('SpeechRecognition')&&(this._listening||this._starting)){try{await this._stopNative(NP('SpeechRecognition'))}catch(e){}}
   const cap=ms=>new Promise(res=>{const t=setTimeout(res,ms);return t});
   try{
@@ -21,16 +21,17 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
     setTimeout(fin,Math.min(15000,2500+String(text).length*75));
     try{speechSynthesis.speak(u)}catch(e){fin()}});
   }finally{
-   if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+750}}},
- stopSpeaking(){this._say++;this._speaking=false;if(window.VoiceClips){try{window.VoiceClips.stop()}catch(e){}}if(NP('TextToSpeech')){try{NP('TextToSpeech').stop().catch(()=>{})}catch(e){}}else if(window.speechSynthesis)speechSynthesis.cancel()},
+   // v1.3.4: tightened post-TTS cooldown from 750ms -> 220ms (#2) and arm one-time gentle listening cue (#7)
+   if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+220;this._cueNeeded=!o.noCue}}},
+ stopSpeaking(){this._say++;this._speaking=false;this._cueNeeded=false;if(window.VoiceClips){try{window.VoiceClips.stop()}catch(e){}}if(NP('TextToSpeech')){try{NP('TextToSpeech').stop().catch(()=>{})}catch(e){}}else if(window.speechSynthesis)speechSynthesis.cancel()},
  // v1.3.0: play an on-device loved-one voice clip if present (stopping mic first to avoid Android STREAM_MUSIC mute/echo), else fall back to TTS
  async playClipOrSpeak(clipId,fallbackText,o){
   if(!clipId||!window.VoiceClips)return this.speak(fallbackText,o);
   let has=false;
   try{has=await window.VoiceClips.has(clipId)}catch(e){has=false}
   if(!has)return this.speak(fallbackText,o);
-  const id=++this._say;
-  this._speaking=true;this._lastText=String(fallbackText||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;this._consumed='';
+  const id=++this._say;o=o||{};
+  this._speaking=true;this._lastText=String(fallbackText||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;this._consumed='';this._cueNeeded=false;
   if(NP('SpeechRecognition')&&(this._listening||this._starting)){try{await this._stopNative(NP('SpeechRecognition'))}catch(e){}}
   let played=false;
   try{
@@ -38,7 +39,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
    played=await window.VoiceClips.play(clipId);
   }catch(e){played=false}
   finally{
-   if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+750}
+   if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+220;this._cueNeeded=!o.noCue}
   }
   if(!played&&id===this._say)return this.speak(fallbackText,o);
  },
@@ -59,7 +60,7 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
   r.onend=()=>{if(this._on&&!this._speaking)setTimeout(()=>{try{this._on&&!this._speaking&&r.start()}catch(e){}},250)};
   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')this._on=false};
   this._rec=r;return true},
-  // ---- native (app) listening: serialized restarts + strict echo/stale-session gating (v1.2.16 -> v1.2.18) ----
+  // ---- native (app) listening: serialized restarts + strict echo/stale-session gating (v1.2.16 -> v1.3.4) ----
   _consumed:'', // v1.3.3: cumulative raw transcript already settled/processed in the current recognition session
   _q:Promise.resolve(),_want:false,_listening:false,_starting:false,_fails:0,_silenceFails:0,_rt:null,_dictating:false,_lastPartial:null,_negSeenAt:0,
   _sleep(ms){return new Promise(r=>setTimeout(r,ms))},
@@ -119,16 +120,28 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
      if(this._want&&!this._dictating&&!this._starting&&!this._speaking){
       const err=String(d.error||'');
       const isSilence=/no speech|no match|timeout/i.test(err);
+      // v1.3.4: silent restarts NEVER replay the listening cue (_cueNeeded remains false)
       this._later(isSilence?this._silenceBackoff():400)}}})},
+  async _playFirstCue(myGen){
+   if(!this._cueNeeded)return;
+   this._cueNeeded=false;
+   if(typeof this.onBeforeFirstListen==='function'){
+    try{await this.onBeforeFirstListen()}catch(e){}
+   }
+   if(!this._want&&!this._on)return;
+   if(this._dictating||this._speaking||myGen!==this._gen)return;
+  },
   async _startNative(myGen){
    const p=NP('SpeechRecognition');if(!p||!this._want||this._dictating||this._speaking||myGen!==this._gen)return;
    this._wire(p);
-   if(this._starting)return;
-   if(this._listening||await this._isListening(p))return;
-   // v1.2.16: wait out post-TTS cooldown so room/speaker echo dies out before mic opens
+   if(this._starting||this._listening)return;
+   // v1.3.4: play the gentle one-time listening cue (~120ms) INSIDE the post-TTS cooldown window so it finishes before mic opens with zero extra lag (#2, #7)
+   if(this._cueNeeded){
+    await this._playFirstCue(myGen);
+    if(!this._want||this._dictating||this._speaking||myGen!==this._gen)return;
+   }
    const cool=this._cooldownUntil-Date.now();
    if(cool>0)await this._sleep(cool);
-   await this._sleep(150);
    if(!this._want||this._dictating||this._speaking||myGen!==this._gen)return;
    this._starting=true;this._consumed=''; // v1.3.3: new recognition session
    try{await p.start({language:this.lang,partialResults:true,popup:false,maxResults:1});this._listening=true}
@@ -141,11 +154,15 @@ const Speech={lang:'en-US',onHeard:null,_rec:null,_on:false,_say:0,_speaking:fal
    const myGen=this._gen;
    if(p){this._want=true;this._on=true;clearTimeout(this._rt);this._rt=null;return this._chain(()=>this._startNative(myGen))}
    if(this._on)return;this._on=true;
+   if(this._cueNeeded){
+    await this._playFirstCue(myGen);
+    if(!this._on||this._speaking||myGen!==this._gen)return;
+   }
    const cool=this._cooldownUntil-Date.now();
    if(cool>0)await this._sleep(cool);
    if(!this._on||this._speaking||myGen!==this._gen)return;
    try{this._rec&&this._rec.start()}catch(e){}},
-  async pauseListening(){this._gen++;this._on=false;this._silenceFails=0;this._lastPartial=null;this._negSeenAt=0;this._consumed='';clearTimeout(this._pt);
+  async pauseListening(){this._gen++;this._on=false;this._silenceFails=0;this._lastPartial=null;this._negSeenAt=0;this._consumed='';this._cueNeeded=false;clearTimeout(this._pt);
    const p=NP('SpeechRecognition');
    if(p){this._want=false;clearTimeout(this._rt);this._rt=null;await this._chain(()=>this._stopNative(p));return}
    try{this._rec&&this._rec.abort()}catch(e){}},
@@ -160,3 +177,4 @@ Speech.dictate=async function(lang){
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return '';
  return new Promise(res=>{const r=new SR();r.lang=lang;r.interimResults=false;r.maxAlternatives=1;let t='';
   r.onresult=e=>{t=e.results[0][0].transcript};r.onend=()=>res(t);r.onerror=()=>res('');try{r.start()}catch(e){res('')}setTimeout(()=>{try{r.stop()}catch(e){}},8000)})};
+window.Speech=Speech;
