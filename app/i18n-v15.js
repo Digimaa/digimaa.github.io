@@ -1,6 +1,6 @@
 // DigiMaa v1.2.15 strings: tester feedback fixes (completion screen, pause, stop question, person delete, edit cancel,
 // clearer step wording, and words that mean "not done" so "I am not done" never counts as done). Order = V15K.
-// © Net Zero Strategic, LLC
+// © DigiMaa, LLC
 const V15K=['vStep','tStep','completed','homeB','paused','pausedSay','stopQ','yesStop','noGo','delKid','delKidQ','cancel','backB','discardQ','yesB','noB','shareList'];
 const V15T={
 en:['{s}, and once you are done, say "I am done".','{s}, and then press {b}.','Completed','Home','Paused','The routine is paused. Tap {r} to continue.','Are you sure you want to stop this routine?','Yes, stop','No, keep going','Delete this person','Delete {n} and all of their routines? This cannot be undone.','Cancel','Back','Leave without saving your changes?','Yes','No','Routines in this link'],

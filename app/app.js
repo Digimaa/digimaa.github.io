@@ -1,4 +1,4 @@
-// DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © Net Zero Strategic, LLC
+// DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © DigiMaa, LLC
 const APP_VER='1.3.4';
 // v1.2.17 (COSD-14): v1.0 is English-only. Set ENABLE_MULTI_LANG=true to bring back all 16 languages in v1.1.
 // All language packs, translations, TTS/voice maps stay in the i18n*.js files untouched.
