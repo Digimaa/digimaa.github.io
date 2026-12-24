@@ -4,7 +4,7 @@
 <meta name="description" content="DigiMaa: step-by-step spoken routines with praise after every step. By DigiMaa, LLC.">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="DigiMaa" id="appTitle"><meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#4f46e5"><link rel="manifest" href="manifest.webmanifest" id="manifest"><link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-192.png" id="touchIcon">
-<link rel="stylesheet" href="style.css?v=1.3.4"></head><body>
+<link rel="stylesheet" href="style.css?v=1.3.5"></head><body>
 <header><b data-t="title" id="appLogo">DigiMaa</b><span id="trialTag" class="small"></span></header>
 <main>
 <section id="ob" hidden><div class="prog"><span id="obProg"></span></div><div class="dots" id="obDots"></div><div id="obBody"></div>
@@ -19,20 +19,22 @@
  <label><span data-t="tempSet"></span><select id="tempSel"><option value="auto" data-t="tAuto"></option><option value="C">°C</option><option value="F">°F</option></select></label>
  <label><span data-t="praiseSet"></span><select id="praiseSel"><option value="every" data-t="pEvery"></option><option value="some" data-t="pSome"></option><option value="end" data-t="pEnd"></option></select></label>
  <label><span data-t="checkSet"></span><select id="checkSel"><option value="0" data-t="ckOff">Off</option><option value="60">Every 1 minute</option><option value="120">Every 2 minutes</option><option value="180">Every 3 minutes</option><option value="240">Every 4 minutes</option><option value="300">Every 5 minutes</option></select></label>
- <label class="row"><input type="checkbox" id="useWeather"> <span data-t="weatherStep"></span></label>
- <label><span data-t="cityQ"></span><input id="city" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done"></label><p class="muted small" id="cityInfo"></p>
+ <div class="cityWrap"><label><span data-t="cityQ"></span><input id="city" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" placeholder="City, state or ZIP code"></label><ul id="citySuggest" class="citySuggest" hidden role="listbox" aria-label="Matching locations"></ul></div><p class="muted small" id="cityInfo"></p>
  <div id="familyVoiceCard" class="cardSec">
-  <div class="cardSecHead"><b>🎙 Family Voice (optional)</b></div>
-  <p class="muted small cardSub">Hear a familiar voice at the start and between steps. Recordings stay strictly on this device.</p>
-  <div id="fvGreetRow" class="vcRow"></div>
-  <div id="fvPraiseRow" class="vcRow"></div>
+  <div class="cardSecHead"><b>🎙 Family Voice (optional)</b><label class="fvToggle"><input type="checkbox" id="fvEnabled" checked> <span>On</span></label></div>
+  <p class="muted small cardSub">Hear a familiar voice at the start, between steps, and when finished. Recordings stay strictly on this device.</p>
+  <div id="fvBody">
+   <div id="fvGreetRow" class="vcRow"></div>
+   <div id="fvPraiseList"></div>
+   <div id="fvFinishRow" class="vcRow"></div>
+  </div>
  </div>
  <div id="caregiverCard" class="cardSec">
   <div class="cardSecHead"><b>💬 Caregiver Check-In (optional)</b></div>
-  <p class="muted small cardSub" id="cgHelp">Adds a one-tap “Let them know I finished” text or email button at the end of each routine. Saved only on this device.</p>
-  <label><span>Caregiver name</span><input id="cgName" autocomplete="off" autocapitalize="words" placeholder="e.g. Sarah or Mom"></label>
-  <label><span>Phone number or email</span><input id="cgContact" autocomplete="off" spellcheck="false" placeholder="Phone number or email"></label>
-  <p class="muted small cardSub">Stored only on this device. No account or cloud tracking.</p>
+  <p class="muted small cardSub" id="cgHelp">Shows a one-tap button at the end of a routine to text or email the caregiver that the routine is done.</p>
+  <label><span>Caregiver name</span><input id="cgName" autocomplete="off" autocapitalize="words" placeholder="e.g. Sarah or Mom"><span id="cgNameErr" class="fieldErr" hidden></span></label>
+  <label><span>Phone number or email</span><input id="cgContact" autocomplete="off" spellcheck="false" placeholder="e.g. 555-123-4567 or name@example.com"><span id="cgContactErr" class="fieldErr" hidden></span></label>
+  <p class="muted small cardSub">Saved only on this device. No account or cloud tracking.</p>
  </div>
  <div class="subbox"><b data-t="subSec"></b><div id="subLine" class="muted"></div><a id="manageSub" target="_blank" rel="noopener" data-t="manage"></a></div>
  <p class="links"><a href="#" id="toAbout" data-t="about"></a></p>
@@ -42,7 +44,7 @@
  <div id="childList"></div>
  <p class="links childParent"><a href="#" id="toParent" data-t="parentLink">Parent</a></p>
 </section>
-<section id="launch" hidden><div id="lIcon" class="bigicon"></div><h2 id="lName"></h2><button id="lStart" class="big" data-t="tapStart"></button><p class="links"><a href="./" data-t="myR"></a></p></section>
+<section id="launch" hidden><div id="lIcon" class="bigicon"></div><h2 id="lName"></h2><p id="lSub" class="muted small" style="text-align:center" hidden></p><button id="lStart" class="big" data-t="tapStart"></button><p class="links" id="lAllLink"><a href="./" data-t="myR"></a></p></section>
 <section id="run" hidden>
  <div id="rname" class="muted"></div><div class="barw"><div id="bar"></div></div>
  <div id="step"></div>
@@ -59,7 +61,7 @@
  <button id="homeBtn" class="big homeBtn" hidden>🏠 Home</button>
  <div class="row3"><button data-c="back" data-t="back"></button><button data-c="repeat" data-t="repeat"></button><button data-c="pause" id="pauseBtn" data-t="pause"></button><button data-c="stop" data-t="stop"></button></div>
 </section>
-<section id="edit" hidden><button type="button" class="erBack backBtn">← <span data-t="backB">Back</span></button><label for="erName" class="muted small">✏️ Routine name</label><input id="erName" autocapitalize="sentences" placeholder="Routine name" aria-label="Routine name"><label><span data-t="doneBy"></span><input type="time" id="erDoneBy"></label>
+<section id="edit" hidden><button type="button" class="erBack backBtn">← <span data-t="backB">Back</span></button><label for="erName" class="muted small">✏️ Routine name</label><input id="erName" autocapitalize="sentences" placeholder="Routine name" aria-label="Routine name"><span id="erNameErr" class="fieldErr" hidden></span><label><span data-t="doneBy"></span><input type="time" id="erDoneBy"></label>
  <div id="erSchedBox" class="cardSec schedCard">
   <label class="row schedToggle"><input type="checkbox" id="erSchedOn"> <span><b>⏰ Start reminder</b></span></label>
   <div id="erSchedOpts" hidden>
@@ -76,7 +78,7 @@
  <h2 data-t="subTitle"></h2><p data-t="subBody"></p>
  <button class="big" id="buyM" data-t="monthly"></button><button class="big" id="buyY" data-t="yearly"></button>
  <button id="trial" data-t="trial" hidden></button><button id="restore" data-t="restore"></button>
- <p class="muted small"><span id="payFine">Subscriptions renew automatically until cancelled in your App Store / Google Play account settings. Payment is charged to your store account at confirmation.</span> <a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></p>
+ <p class="muted small"><span id="payFine">Subscriptions renew automatically until cancelled in your App Store / Google Play account settings. Payment is charged to your store account at confirmation.</span> <a href="../privacy.html">Privacy</a> · <a href="../terms.html">Terms</a></p>
  <p class="links"><a href="#" class="toHome" data-t="later"></a></p>
 </section>
 <section id="bring" hidden>
@@ -86,12 +88,12 @@
  <p class="muted small" data-t="bringHelp"></p>
 </section>
 <section id="about" hidden>
- <h2>DigiMaa</h2><p>Version <span id="aboutVer">1.3.4</span></p><p>Published by <b>DigiMaa, LLC</b>.</p>
+ <h2>DigiMaa</h2><p>Version <span id="aboutVer">1.3.5</span></p><p>Published by <b>DigiMaa, LLC</b>.</p>
  <p>© 2026 DigiMaa, LLC. All rights reserved.</p>
- <p><a href="privacy.html" data-t="privacy"></a> · <a href="terms.html" data-t="terms"></a></p>
+ <p><a href="../privacy.html" data-t="privacy"></a> · <a href="../terms.html" data-t="terms"></a></p>
  <p class="links"><a href="#" class="toHome">←</a></p>
 </section>
 </main><div id="sheet" class="sheet" hidden><div class="sheetIn" id="sheetIn"></div></div>
-<footer>© 2026 DigiMaa, LLC · <span id="appVerLabel">v1.3.4</span></footer>
-<script src="i18n.js?v=1.3.4"></script><script src="i18n-ob.js?v=1.3.4"></script><script src="i18n-sub.js?v=1.3.4"></script><script src="i18n-ux.js?v=1.3.4"></script><script src="i18n-ux2.js?v=1.3.4"></script><script src="i18n-hs.js?v=1.3.4"></script><script src="i18n-nag.js?v=1.3.4"></script><script src="i18n-wx.js?v=1.3.4"></script><script src="i18n-v15.js?v=1.3.4"></script><script src="i18n-v16.js?v=1.3.4"></script><script src="subscription.js?v=1.3.4"></script><script src="voice-clips.js?v=1.3.4"></script><script src="speech.js?v=1.3.4"></script><script src="adapt.js?v=1.3.4"></script><script src="app.js?v=1.3.4"></script>
+<footer>© 2026 DigiMaa, LLC · <span id="appVerLabel">v1.3.5</span></footer>
+<script src="i18n.js?v=1.3.5"></script><script src="i18n-ob.js?v=1.3.5"></script><script src="i18n-sub.js?v=1.3.5"></script><script src="i18n-ux.js?v=1.3.5"></script><script src="i18n-ux2.js?v=1.3.5"></script><script src="i18n-hs.js?v=1.3.5"></script><script src="i18n-nag.js?v=1.3.5"></script><script src="i18n-wx.js?v=1.3.5"></script><script src="i18n-v15.js?v=1.3.5"></script><script src="i18n-v16.js?v=1.3.5"></script><script src="subscription.js?v=1.3.5"></script><script src="voice-clips.js?v=1.3.5"></script><script src="speech.js?v=1.3.5"></script><script src="adapt.js?v=1.3.5"></script><script src="app.js?v=1.3.5"></script>
 </body></html>

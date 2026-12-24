@@ -1,37 +1,46 @@
 // Speech layer: native Capacitor plugins when running as an app, Web Speech API in the browser.
 const Cap=window.Capacitor,NATIVE=!!(Cap&&Cap.isNativePlatform&&Cap.isNativePlatform());
 const NP=n=>NATIVE&&Cap.Plugins&&Cap.Plugins[n];
-const Speech={lang:'en-US',onHeard:null,onBeforeFirstListen:null,_rec:null,_on:false,_say:0,_speaking:false,_gen:0,_cooldownUntil:0,_lastText:'',_cueNeeded:false,
- // o (optional): {voice, pitch, rate, noCue}. Reminders use the default voice; without o everything is as before.
+const Speech={lang:'en-US',onHeard:null,onListenReady:null,_rec:null,_on:false,_say:0,_speaking:false,_ttsActive:false,_gen:0,_cooldownUntil:0,_lastText:'',_cueNeeded:false,_cueFallbackT:null,
+ // o (optional): {voice, pitch, rate, noCue}.
  async speak(text,o){const id=++this._say;o=o||{};
-  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;this._consumed='';this._cueNeeded=false;
+  // v1.3.5 (#10): always stop any playing Family Voice clip immediately so audio can never overlap
+  if(window.VoiceClips){try{window.VoiceClips.stop()}catch(e){}}
+  this._speaking=true;this._lastText=String(text||'');clearTimeout(this._pt);clearTimeout(this._cueFallbackT);this._lastPartial=null;this._negSeenAt=0;this._consumed='';this._cueNeeded=false;
   if(NP('SpeechRecognition')&&(this._listening||this._starting)){try{await this._stopNative(NP('SpeechRecognition'))}catch(e){}}
-  const cap=ms=>new Promise(res=>{const t=setTimeout(res,ms);return t});
+  else if(!NATIVE&&this._rec&&this._on){try{this._rec.abort()}catch(e){}await this._sleep(80);if(id!==this._say)return}
+  const cap=ms=>new Promise(res=>{setTimeout(res,ms)});
   try{
-   if(NP('TextToSpeech')){try{await Promise.race([NP('TextToSpeech').stop(),cap(800)])}catch(e){}
+   if(NP('TextToSpeech')){
+    // v1.3.5 (#1/#11): only stop TTS if a previous TTS utterance was active (avoids unnecessary 800ms IPC stall)
+    if(this._ttsActive){try{await Promise.race([NP('TextToSpeech').stop(),cap(350)])}catch(e){}}
+    if(id!==this._say)return;
+    this._ttsActive=true;
     const a={text,lang:this.lang,rate:o.rate||.9};if(o.pitch)a.pitch=Math.max(.5,Math.min(2,o.pitch));
-    // v1.2.15+: wait long enough for longer prompts (old fixed 8 s let the next prompt cut this one off)
     try{await Promise.race([NP('TextToSpeech').speak(a),cap(Math.min(20000,Math.max(8000,3000+String(text).length*90)))])}catch(e){}
+    finally{this._ttsActive=false}
     return}
    if(!window.speechSynthesis)return;
-   if(speechSynthesis.speaking||speechSynthesis.pending){speechSynthesis.cancel();await new Promise(r=>setTimeout(r,150));if(id!==this._say)return}
+   if(speechSynthesis.speaking||speechSynthesis.pending){speechSynthesis.cancel();await new Promise(r=>setTimeout(r,80));if(id!==this._say)return}
    await new Promise(res=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=this.lang;u.rate=o.rate||.9;if(o.pitch)u.pitch=Math.max(.1,Math.min(2,o.pitch));
     const v=o.voice||speechSynthesis.getVoices().find(v=>v.lang&&v.lang.replace('_','-').toLowerCase().startsWith(this.lang.slice(0,2).toLowerCase()));if(v)u.voice=v;
     window._u=u;let f=false;const fin=()=>{if(!f&&id===this._say){f=true;res()}};u.onend=fin;u.onerror=fin;
     setTimeout(fin,Math.min(15000,2500+String(text).length*75));
     try{speechSynthesis.speak(u)}catch(e){fin()}});
   }finally{
-   // v1.3.4: tightened post-TTS cooldown from 750ms -> 220ms (#2) and arm one-time gentle listening cue (#7)
-   if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+220;this._cueNeeded=!o.noCue}}},
- stopSpeaking(){this._say++;this._speaking=false;this._cueNeeded=false;if(window.VoiceClips){try{window.VoiceClips.stop()}catch(e){}}if(NP('TextToSpeech')){try{NP('TextToSpeech').stop().catch(()=>{})}catch(e){}}else if(window.speechSynthesis)speechSynthesis.cancel()},
- // v1.3.0: play an on-device loved-one voice clip if present (stopping mic first to avoid Android STREAM_MUSIC mute/echo), else fall back to TTS
+   // v1.3.5 (#1): tightened post-TTS cooldown to 60ms so immediate "I am done" responses are captured on first try
+   if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+60;this._cueNeeded=!o.noCue}}},
+ stopSpeaking(){this._say++;this._speaking=false;this._cueNeeded=false;clearTimeout(this._cueFallbackT);if(window.VoiceClips){try{window.VoiceClips.stop()}catch(e){}}if(NP('TextToSpeech')){this._ttsActive=false;try{NP('TextToSpeech').stop().catch(()=>{})}catch(e){}}else if(window.speechSynthesis)speechSynthesis.cancel()},
+ // v1.3.5 (#10/#11): play an on-device loved-one voice clip (fast preloaded cache, zero overlap)
  async playClipOrSpeak(clipId,fallbackText,o){
   if(!clipId||!window.VoiceClips)return this.speak(fallbackText,o);
-  let has=false;
-  try{has=await window.VoiceClips.has(clipId)}catch(e){has=false}
+  const has=window.VoiceClips.hasCached(clipId)||await window.VoiceClips.has(clipId);
   if(!has)return this.speak(fallbackText,o);
   const id=++this._say;o=o||{};
-  this._speaking=true;this._lastText=String(fallbackText||'');clearTimeout(this._pt);this._lastPartial=null;this._negSeenAt=0;this._consumed='';this._cueNeeded=false;
+  if(window.VoiceClips){try{window.VoiceClips.stop()}catch(e){}}
+  if(NP('TextToSpeech')&&this._ttsActive){this._ttsActive=false;try{NP('TextToSpeech').stop().catch(()=>{})}catch(e){}}
+  else if(!NATIVE&&window.speechSynthesis&&(speechSynthesis.speaking||speechSynthesis.pending))speechSynthesis.cancel();
+  this._speaking=true;this._lastText=String(fallbackText||'');clearTimeout(this._pt);clearTimeout(this._cueFallbackT);this._lastPartial=null;this._negSeenAt=0;this._consumed='';this._cueNeeded=false;
   if(NP('SpeechRecognition')&&(this._listening||this._starting)){try{await this._stopNative(NP('SpeechRecognition'))}catch(e){}}
   let played=false;
   try{
@@ -39,112 +48,110 @@ const Speech={lang:'en-US',onHeard:null,onBeforeFirstListen:null,_rec:null,_on:f
    played=await window.VoiceClips.play(clipId);
   }catch(e){played=false}
   finally{
-   if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+220;this._cueNeeded=!o.noCue}
+   if(id===this._say){this._speaking=false;this._cooldownUntil=Date.now()+60;this._cueNeeded=!o.noCue}
   }
   if(!played&&id===this._say)return this.speak(fallbackText,o);
  },
- // v1.2.15: give the speech engine a moment before the first words so the greeting is not clipped at the start
  async ready(){const w=ms=>new Promise(r=>setTimeout(r,ms));
-  if(NATIVE){await w(this._warm?250:700);this._warm=true;return}
+  if(NATIVE){await w(this._warm?120:400);this._warm=true;return}
   if(window.speechSynthesis&&!speechSynthesis.getVoices().length)await new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r()}};
-   try{speechSynthesis.addEventListener('voiceschanged',f,{once:true})}catch(e){}setTimeout(f,1200)});
-  await w(this._warm?150:400);this._warm=true},
+   try{speechSynthesis.addEventListener('voiceschanged',f,{once:true})}catch(e){}setTimeout(f,1000)});
+  await w(this._warm?80:200);this._warm=true},
  unlock(){try{if(!NATIVE&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u)}}catch(e){}},
  async micAvailable(){
   if(NP('SpeechRecognition')){const p=NP('SpeechRecognition');try{const a=await p.available();if(!a.available)return false;let s=await p.checkPermissions();
     if(s.speechRecognition!=='granted')s=await p.requestPermissions();return s.speechRecognition==='granted'}catch(e){return false}}
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return false;
-  try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop())}catch(e){return false}
+  // v1.3.5 (#3): NEVER call getUserMedia({audio:true}) on Web/Android Chrome PWA — opening WebRTC mic forces Android into
+  // MODE_IN_COMMUNICATION / SCO low-bitrate voice-call audio, causing heavy crackling during TTS & chimes!
+  try{
+   if(navigator.permissions&&typeof navigator.permissions.query==='function'){
+    const perm=await navigator.permissions.query({name:'microphone'});
+    if(perm&&perm.state==='denied')return false;
+   }
+  }catch(e){}
   const r=new SR();r.lang=this.lang;r.continuous=!/iPad|iPhone|iPod/.test(navigator.userAgent);r.interimResults=false;
+  r.onstart=()=>{if(this._on&&!this._speaking)this._fireListenCue()};
   r.onresult=e=>{if(!this._on||this._speaking||Date.now()<this._cooldownUntil)return;const g=this._gen;const t=e.results[e.results.length-1][0].transcript;this.onHeard&&this.onHeard(t,g)};
-  r.onend=()=>{if(this._on&&!this._speaking)setTimeout(()=>{try{this._on&&!this._speaking&&r.start()}catch(e){}},250)};
+  r.onend=()=>{if(this._on&&!this._speaking)setTimeout(()=>{try{this._on&&!this._speaking&&r.start()}catch(e){}},180)};
   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')this._on=false};
   this._rec=r;return true},
-  // ---- native (app) listening: serialized restarts + strict echo/stale-session gating (v1.2.16 -> v1.3.4) ----
-  _consumed:'', // v1.3.3: cumulative raw transcript already settled/processed in the current recognition session
+  _fireListenCue(){
+   if(!this._cueNeeded)return;
+   this._cueNeeded=false;
+   clearTimeout(this._cueFallbackT);
+   if(typeof this.onListenReady==='function'){
+    try{this.onListenReady()}catch(e){}
+   }
+  },
+  // ---- native (app) listening: serialized restarts + strict echo/stale-session gating (v1.2.16 -> v1.3.5) ----
+  _consumed:'',
   _q:Promise.resolve(),_want:false,_listening:false,_starting:false,_fails:0,_silenceFails:0,_rt:null,_dictating:false,_lastPartial:null,_negSeenAt:0,
   _sleep(ms){return new Promise(r=>setTimeout(r,ms))},
   _chain(fn){const run=this._q.then(fn,fn);this._q=run.catch(()=>{});return run},
   _tm(pr,ms,v){return Promise.race([Promise.resolve(pr).catch(()=>v),new Promise(r=>setTimeout(()=>r(v),ms))])},
-  async _isListening(p){try{const s=await this._tm(p.isListening(),800,null);return !!(s&&s.listening)}catch(e){return false}},
-  async _stopNative(p){try{await this._tm(p.stop(),1200,null)}catch(e){}
-   for(let k=0;k<10&&await this._isListening(p);k++)await this._sleep(50);
+  async _isListening(p){try{const s=await this._tm(p.isListening(),600,null);return !!(s&&s.listening)}catch(e){return false}},
+  async _stopNative(p){try{await this._tm(p.stop(),800,null)}catch(e){}
+   for(let k=0;k<6&&await this._isListening(p);k++)await this._sleep(35);
    this._listening=false},
   _later(ms){clearTimeout(this._rt);this._rt=setTimeout(()=>{this._rt=null;if(this._want&&!this._dictating&&!this._speaking)this.listen()},ms)},
-  _backoff(){this._fails=Math.min(this._fails+1,5);return Math.min(4000,400*Math.pow(2,this._fails-1))},
-  // v1.2.19: chimes are cleanly muted across silent restarts, so keep restart snappy (350ms) to avoid dead windows
-  _silenceBackoff(){this._silenceFails=Math.min(this._silenceFails+1,4);return 350},
-  // v1.3.3: iOS SFSpeechRecognizer is cumulative within one listening session ("I'm not done done he's done I am done...").
-  // Only the NEW words since the last settled phrase are evaluated, so an old "not" never blocks a later "I am done".
+  _backoff(){this._fails=Math.min(this._fails+1,5);return Math.min(3000,300*Math.pow(2,this._fails-1))},
+  _silenceBackoff(){this._silenceFails=Math.min(this._silenceFails+1,4);return 180},
   _words(s){return String(s||'').trim().split(/\s+/).filter(Boolean)},
   _normW(w){return w.toLowerCase().replace(/[’‘´]/g,"'").replace(/[^a-z0-9'\u00c0-\u024f\u0400-\u04ff\u0600-\u06ff\u0900-\u0d7f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/g,'')},
   _delta(full,prev){
    const fw=this._words(full),pw=this._words(prev);
    if(!pw.length)return fw.join(' ');
    let k=0;while(k<pw.length&&k<fw.length&&this._normW(fw[k])===this._normW(pw[k]))k++;
-   // Allow up to 1 minor iOS retroactive revision inside the consumed prefix if total length grew
    if(k<pw.length&&fw.length>pw.length&&k>=Math.max(1,pw.length-2))k=pw.length;
    return fw.slice(k).join(' ').trim()},
   _flushPartial(){const lp=this._lastPartial;this._lastPartial=null;clearTimeout(this._pt);
    if(!lp||lp.g!==this._gen||!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
    if(Date.now()-lp.at>1500)return;
-   this._consumed=''; // v1.3.3: recognizer is stopping
+   this._consumed='';
    this.onHeard&&this.onHeard(lp.delta!=null?lp.delta:lp.m,lp.g)},
   _wire(p){if(this._l)return;this._l=true;
    p.addListener('partialResults',d=>{
-    // v1.2.16+: NEVER accept results while speaking, paused, stopped, or during post-TTS cooldown
     if(!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
     const m=d.matches&&d.matches[0];if(!m||!/\S/.test(m))return;
     const g=this._gen;this._fails=0;this._silenceFails=0;
-    // v1.3.3: evaluate only the new words beyond what was already settled in this session
     const delta=this._delta(m,this._consumed);
     if(!delta){if(d.final===true){clearTimeout(this._pt);this._lastPartial=null;this._consumed=''}return}
     clearTimeout(this._pt);
-    // v1.3.2: remember negation words ("not"...) seen in ANY partial, before the settle timer, so a later lone "done" cannot advance
-    // v1.3.3: check only the NEW words (delta), so an old "not" already consumed never re-stamps _negSeenAt
     try{const neg=window.hasNegation?window.hasNegation(delta):/\b(not|no|nope|nah|never|don't|dont|haven't|havent|isn't|isnt|ain't|aint|wait|almost|knot|naught)\b/i.test(delta);if(neg)this._negSeenAt=Date.now()}catch(e){}
-    // v1.2.18+: final results from Android onResults() dispatch immediately so "done" is never cut off
     if(d.final===true){this._lastPartial=null;this._consumed='';this.onHeard&&this.onHeard(delta,g);return}
-    // v1.2.19: track latest interim partial and use a settle window (flushed if recognizer stops first)
-    // v1.3.2: 850ms so iOS SFSpeechRecognizer can settle "I am not done" instead of firing early on an unfinalized hypothesis
     this._lastPartial={m,delta,g,at:Date.now()};
     this._pt=setTimeout(()=>{
      if(g!==this._gen||!this._want||!this._on||this._speaking||this._dictating||Date.now()<this._cooldownUntil)return;
      this._consumed=m;this._lastPartial=null;
      this.onHeard&&this.onHeard(delta,g)},850)});
-   p.addListener('listeningState',d=>{if(d.status==='started'){this._listening=true;return}
+   p.addListener('listeningState',d=>{
+    // v1.3.5 (#2): fire gentle cue synchronously when Android onReadyForSpeech ('ready') or iOS ('started') actually opens the mic
+    if(d.status==='ready'){this._listening=true;if(this._want&&!this._speaking)this._fireListenCue();return}
+    if(d.status==='started'){this._listening=true;if(this._want&&!this._speaking)this._fireListenCue();return}
     if(d.status==='stopped'){this._listening=false;
-     // v1.2.19: if an interim partial ("I'm done") arrived right before timeout/stop, flush it before restarting
      if(this._lastPartial)this._flushPartial();
-     this._consumed=''; // v1.3.3: a new recognition session starts with an empty transcript
+     this._consumed='';
      if(this._want&&!this._dictating&&!this._starting&&!this._speaking){
       const err=String(d.error||'');
       const isSilence=/no speech|no match|timeout/i.test(err);
-      // v1.3.4: silent restarts NEVER replay the listening cue (_cueNeeded remains false)
-      this._later(isSilence?this._silenceBackoff():400)}}})},
-  async _playFirstCue(myGen){
-   if(!this._cueNeeded)return;
-   this._cueNeeded=false;
-   if(typeof this.onBeforeFirstListen==='function'){
-    try{await this.onBeforeFirstListen()}catch(e){}
-   }
-   if(!this._want&&!this._on)return;
-   if(this._dictating||this._speaking||myGen!==this._gen)return;
-  },
+      this._later(isSilence?this._silenceBackoff():200)}}})},
   async _startNative(myGen){
    const p=NP('SpeechRecognition');if(!p||!this._want||this._dictating||this._speaking||myGen!==this._gen)return;
    this._wire(p);
    if(this._starting||this._listening)return;
-   // v1.3.4: play the gentle one-time listening cue (~120ms) INSIDE the post-TTS cooldown window so it finishes before mic opens with zero extra lag (#2, #7)
-   if(this._cueNeeded){
-    await this._playFirstCue(myGen);
-    if(!this._want||this._dictating||this._speaking||myGen!==this._gen)return;
-   }
    const cool=this._cooldownUntil-Date.now();
    if(cool>0)await this._sleep(cool);
    if(!this._want||this._dictating||this._speaking||myGen!==this._gen)return;
-   this._starting=true;this._consumed=''; // v1.3.3: new recognition session
-   try{await p.start({language:this.lang,partialResults:true,popup:false,maxResults:1});this._listening=true}
+   this._starting=true;this._consumed='';
+   try{
+    await p.start({language:this.lang,partialResults:true,popup:false,maxResults:1});
+    this._listening=true;
+    // Safety fallback for platforms that don't emit 'ready' (e.g. iOS where start() opens mic directly)
+    if(this._cueNeeded&&Cap&&Cap.getPlatform&&Cap.getPlatform()==='ios'){
+     this._cueFallbackT=setTimeout(()=>{if(this._want&&!this._speaking&&myGen===this._gen)this._fireListenCue()},120);
+    }
+   }
    catch(e){this._listening=false;const msg=String(e&&(e.message||e)||'');
     if(/Missing permission|denied|restricted/i.test(msg)){this._want=false;return}
     if(this._want&&!this._speaking&&myGen===this._gen)this._later(this._backoff())}
@@ -154,26 +161,21 @@ const Speech={lang:'en-US',onHeard:null,onBeforeFirstListen:null,_rec:null,_on:f
    const myGen=this._gen;
    if(p){this._want=true;this._on=true;clearTimeout(this._rt);this._rt=null;return this._chain(()=>this._startNative(myGen))}
    if(this._on)return;this._on=true;
-   if(this._cueNeeded){
-    await this._playFirstCue(myGen);
-    if(!this._on||this._speaking||myGen!==this._gen)return;
-   }
    const cool=this._cooldownUntil-Date.now();
    if(cool>0)await this._sleep(cool);
    if(!this._on||this._speaking||myGen!==this._gen)return;
    try{this._rec&&this._rec.start()}catch(e){}},
-  async pauseListening(){this._gen++;this._on=false;this._silenceFails=0;this._lastPartial=null;this._negSeenAt=0;this._consumed='';this._cueNeeded=false;clearTimeout(this._pt);
+  async pauseListening(){this._gen++;this._on=false;this._silenceFails=0;this._lastPartial=null;this._negSeenAt=0;this._consumed='';this._cueNeeded=false;clearTimeout(this._pt);clearTimeout(this._cueFallbackT);
    const p=NP('SpeechRecognition');
-   if(p){this._want=false;clearTimeout(this._rt);this._rt=null;await this._chain(()=>this._stopNative(p));return}
+   if(p){this._want=false;clearTimeout(this._rt);this._rt=null;if(!this._listening&&!this._starting)return;await this._chain(()=>this._stopNative(p));return}
    try{this._rec&&this._rec.abort()}catch(e){}},
 };
-// one-shot dictation for typed answers in the interview
 Speech.dictate=async function(lang){
  if(NP('SpeechRecognition')){const p=NP('SpeechRecognition');try{let s=await p.checkPermissions();if(s.speechRecognition!=='granted')s=await p.requestPermissions();
    const wasWanted=this._want;await this.pauseListening();this._dictating=true;
-   try{const r=await this._chain(async()=>{if(await this._isListening(p)){await this._stopNative(p);await this._sleep(150)}
+   try{const r=await this._chain(async()=>{if(await this._isListening(p)){await this._stopNative(p);await this._sleep(120)}
      return p.start({language:lang,partialResults:false,popup:true,maxResults:1})});return (r&&r.matches&&r.matches[0])||''}
-   finally{this._dictating=false;if(wasWanted){this._want=true;this._on=true;this._later(350)}}}catch(e){this._dictating=false;return ''}}
+   finally{this._dictating=false;if(wasWanted){this._want=true;this._on=true;this._later(250)}}}catch(e){this._dictating=false;return ''}}
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return '';
  return new Promise(res=>{const r=new SR();r.lang=lang;r.interimResults=false;r.maxAlternatives=1;let t='';
   r.onresult=e=>{t=e.results[0][0].transcript};r.onend=()=>res(t);r.onerror=()=>res('');try{r.start()}catch(e){res('')}setTimeout(()=>{try{r.stop()}catch(e){}},8000)})};

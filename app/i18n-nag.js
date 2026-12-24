@@ -1,4 +1,4 @@
-// Time-up reminders ("nag mode", v1.2.12). Merged into I18N. © DigiMaa, LLC
+// Time-up reminders ("nag mode", v1.2.12). Merged into I18N. © DigiMaa, LLC, LLC
 // {s} = the step (its own sentence, final punctuation removed), {w} = same with a lower-case first letter (English only),
 // {d} = "Press done." / "Say I am done." in the routine's language. nagName joins the child's name and the reminder.
 // Neutral, non-repeating reminder phrases in one steady voice (no parent stages).

@@ -64,7 +64,7 @@ const SUB={
   if(s.willRenew===false&&s.exp&&s.exp-Date.now()<3*DAY)return 'expiring';return null},
  manageURL(){const s=this.status;if(s&&s.managementURL)return s.managementURL;
   const plat=window.Capacitor&&Capacitor.getPlatform?Capacitor.getPlatform():(/Android/i.test(navigator.userAgent)?'android':'ios');
-  return plat==='android'?'https://play.google.com/store/account/subscriptions':'https://apps.apple.com/account/subscriptions'},
+  return plat==='android'?'https://play.google.com/store/account/subscriptions?package=com.netzerostrategic.digimaa':'https://apps.apple.com/account/subscriptions'},
  storeName(){const a=(window.Capacitor&&Capacitor.getPlatform&&Capacitor.getPlatform()==='android')||/Android/i.test(navigator.userAgent);return a?'Google Play':'App Store'},
  async buy(which){const P=this.native();
   if(!P){if(confirm('Web preview: no real payment. Simulate an active subscription?')){localStorage.devPro='1';localStorage.removeItem('fakeCI');await this.refresh()}return this.hasPro()}

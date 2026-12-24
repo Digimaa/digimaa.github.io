@@ -1,4 +1,4 @@
-// City for the weather/jacket reminder (v1.2.14). Merged into I18N. {c} = the city found. © DigiMaa, LLC
+// City for the weather/jacket reminder (v1.2.14). Merged into I18N. {c} = the city found. © DigiMaa, LLC, LLC
 // wRain / wHot: spoken weather reminders (rain → raincoat/umbrella; hot → light clothes, sunscreen, water). {t} = degrees.
 // Agent-written translations: hi/ta/te/kn/ml (and ideally all non-English) need native-speaker review before store launch.
 const WXT={

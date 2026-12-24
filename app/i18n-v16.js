@@ -1,5 +1,5 @@
 // DigiMaa v1.2.16 strings: onboarding clarity, Voice + Touch labels, City & state / ZIP, default person name,
-// and strict completion-phrase matching across all 16 languages. © DigiMaa, LLC
+// and strict completion-phrase matching across all 16 languages. © DigiMaa, LLC, LLC
 const V16K=['lookQ','childQ','touch','voice','cityQ','cityPh','cityHelp','personDef'];
 const V16T={
 en:[

@@ -1,5 +1,5 @@
 // DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © DigiMaa, LLC
-const APP_VER='1.3.4';
+const APP_VER='1.3.5';
 // v1.2.17 (COSD-14): v1.0 is English-only. Set ENABLE_MULTI_LANG=true to bring back all 16 languages in v1.1.
 // All language packs, translations, TTS/voice maps stay in the i18n*.js files untouched.
 const ENABLE_MULTI_LANG=false;
@@ -9,6 +9,18 @@ function capFirst(s){s=String(s||'');return s?s.charAt(0).toUpperCase()+s.slice(
 function isDefaultPersonName(n){const v=String(n||'').trim();if(!v)return true;if(/^person\s+\d+$/i.test(v))return true;const tpl=String(t('personDef',{n:'__N__'})||'');if(tpl&&tpl.includes('__N__')){const re=new RegExp('^'+reEsc(tpl).replace('__N__','\\d+')+'$','i');if(re.test(v))return true}return false}
 function spokenKidName(id){const v=String(kidName(id)||'').trim();return isDefaultPersonName(v)?'':v}
 function validatePersonName(raw){const v=String(raw||'').trim();if(!v)return{ok:true,value:''};if(!/^[\p{L}\p{M}\s'\u2019-]+$/u.test(v)||!/\p{L}/u.test(v))return{ok:false,error:'Please use only letters, spaces, hyphens, or apostrophes.'};return{ok:true,value:v.replace(/\s+/g,' ')}}
+function isDuplicateRoutineName(name,kidId,excludeId){const n=String(name||'').trim().toLowerCase();if(!n)return false;return Object.values(allR()).some(r=>r&&r.id!==excludeId&&r.kid===kidId&&String(r.name||'').trim().toLowerCase()===n)}
+const DUP_ROUTINE_MSG='A routine with this name already exists for this person. Please enter a different name.';
+function validateCaregiverName(raw){const v=String(raw||'').trim();if(!v)return{ok:true,value:''};if(v.length<2||!/^[\p{L}\p{M}\s'\u2019.-]+$/u.test(v)||!/\p{L}/u.test(v))return{ok:false,error:'Please enter a valid name using letters.'};return{ok:true,value:v.replace(/\s+/g,' ')}}
+function validateCaregiverContact(raw){const v=String(raw||'').trim();if(!v)return{ok:true,value:''};
+ const isEmail=/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(v);
+ if(isEmail)return{ok:true,value:v};
+ const phoneChars=/^[\d\s()+-\.]+$/.test(v);const digits=v.replace(/\D/g,'');
+ if(phoneChars&&digits.length>=7&&digits.length<=15)return{ok:true,value:v};
+ return{ok:false,error:'Please enter a valid phone number or email address.'}}
+const isInAppBrowser=()=>!NATIVE&&/FBAN|FBAV|Instagram|WhatsApp|Line\/|MicroMessenger|wv\)/i.test(navigator.userAgent||'');
+const androidChromeIntent=url=>'intent://'+String(url||'').replace(/^https?:\/\//,'')+'#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url='+encodeURIComponent(url)+';end';
+let SINGLE_RID=null,SINGLE_ROUTINE=null;
 const LS={get:(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const nav2=(navigator.language||'en').slice(0,2);
 const langOK=l=>!!l&&!!I18N[l]&&(ENABLE_MULTI_LANG||l==='en'); // unknown codes or hidden languages fall back to English
@@ -140,33 +152,80 @@ function buildCaregiverHref(cg,r){
  const phone=contact.replace(/[^\d+]/g,'');
  return 'sms:'+phone+'?body='+encodeURIComponent(msg);
 }
-let _activeRec=null;
+let _activeRec=null,_lastPraiseClip='';
+function isFamilyVoiceEnabled(){return LS.get('fvEnabled',true)!==false}
+function praiseSlotIds(kidId){return ['praise:'+kidId,'praise:'+kidId+':2','praise:'+kidId+':3','praise:'+kidId+':4','praise:'+kidId+':5']}
+async function recordedPraiseIds(kidId){
+ if(!kidId||!window.VoiceClips||!isFamilyVoiceEnabled())return [];
+ const out=[];
+ for(const id of praiseSlotIds(kidId)){
+  if(window.VoiceClips.hasCached(id)||await window.VoiceClips.has(id))out.push(id);
+ }
+ return out;
+}
+async function pickPraiseClipId(kidId){
+ const ids=await recordedPraiseIds(kidId);
+ if(!ids.length)return '';
+ const pool=ids.length>1?ids.filter(x=>x!==_lastPraiseClip):ids;
+ const chosen=pool[Math.floor(Math.random()*pool.length)]||ids[0];
+ _lastPraiseClip=chosen;
+ return chosen;
+}
 function renderVoiceControl(box,clipId,label,opts){
  if(!box)return;
  opts=opts||{};
  const compact=!!opts.compact;
+ let pending=null;
  const draw=async()=>{
   const has=!!(window.VoiceClips&&clipId&&await window.VoiceClips.has(clipId));
+  if(pending){
+   box.innerHTML=(compact?'':`<div class="vcMeta"><span class="vcLabel">${esc(label)}</span><span class="vcBadge">Unsaved take</span></div>`)+
+    `<div class="vcBtns"><button type="button" class="vcPlayBtn">▶ Play</button><button type="button" class="vcSaveBtn">✓ Save</button><button type="button" class="vcCancelBtn">✕ Cancel</button></div>`;
+   const playBtn=box.querySelector('.vcPlayBtn');
+   playBtn.onclick=async()=>{
+    if(window.VoiceClips.isPlaying('__preview__')){window.VoiceClips.stop();playBtn.textContent='▶ Play';playBtn.classList.remove('playing');return}
+    playBtn.textContent='⏸ Pause';playBtn.classList.add('playing');
+    try{await window.VoiceClips.playBlob(pending.blob,pending.durationMs)}catch(e){}
+    playBtn.textContent='▶ Play';playBtn.classList.remove('playing');
+   };
+   box.querySelector('.vcSaveBtn').onclick=async()=>{
+    if(!pending)return;
+    window.VoiceClips.stop();
+    await window.VoiceClips.save(pending.cid,pending.blob,pending.durationMs);
+    clipId=pending.cid;pending=null;haptic('light');
+    if(typeof opts.onSave==='function')opts.onSave(clipId);
+    draw();
+   };
+   box.querySelector('.vcCancelBtn').onclick=()=>{
+    window.VoiceClips.stop();pending=null;draw();
+   };
+   return;
+  }
+  const playingNow=!!(window.VoiceClips&&clipId&&window.VoiceClips.isPlaying(clipId));
   box.innerHTML=(compact?'':`<div class="vcMeta"><span class="vcLabel">${esc(label)}</span>${has?'<span class="vcBadge">Recorded</span>':''}</div>`)+
-   `<div class="vcBtns">${compact&&has?'<span class="vcBadge">Recorded</span>':''}<button type="button" class="vcRecBtn">🎙 ${has?'Re-record':(compact?'Record voice':'Record')}</button>${has?'<button type="button" class="vcPlayBtn">▶ Play</button><button type="button" class="vcDelBtn" aria-label="Delete recording">🗑</button>':''}</div>`;
+   `<div class="vcBtns">${compact&&has?'<span class="vcBadge">Recorded</span>':''}<button type="button" class="vcRecBtn">🎙 ${has?'Re-record':(compact?'Record voice':'Record')}</button>${has?`<button type="button" class="vcPlayBtn${playingNow?' playing':''}">${playingNow?'⏸ Pause':'▶ Play'}</button><button type="button" class="vcDelBtn" aria-label="Delete recording">🗑</button>`:''}</div>`;
   const recBtn=box.querySelector('.vcRecBtn');
   recBtn.onclick=async()=>{
    if(_activeRec&&_activeRec.btn===recBtn){_activeRec.ctrl.stop();return}
    if(_activeRec){_activeRec.ctrl.cancel();_activeRec=null}
    if(!window.VoiceClips||!window.VoiceClips.supported()){toast('Microphone recording is not available in this browser.');return}
+   window.VoiceClips.stop();
    const cid=typeof opts.ensureClipId==='function'?opts.ensureClipId():clipId;
    if(!cid)return;
    recBtn.classList.add('recording');
    recBtn.textContent='⏹ Stop (0s)';
+   const cancelRecBtn=document.createElement('button');
+   cancelRecBtn.type='button';cancelRecBtn.className='vcCancelBtn';cancelRecBtn.textContent='✕ Cancel';
+   recBtn.after(cancelRecBtn);
    const ctrl=window.VoiceClips.record(15000,(ms)=>{recBtn.textContent='⏹ Stop ('+Math.floor(ms/1000)+'s)'});
    _activeRec={btn:recBtn,ctrl};
+   cancelRecBtn.onclick=()=>{ctrl.cancel()};
    const res=await ctrl.promise;
    if(_activeRec&&_activeRec.ctrl===ctrl)_activeRec=null;
    recBtn.classList.remove('recording');
+   if(cancelRecBtn.parentNode)cancelRecBtn.remove();
    if(res&&res.blob){
-    await window.VoiceClips.save(cid,res.blob,res.durationMs);
-    clipId=cid;
-    haptic('light');
+    pending={blob:res.blob,durationMs:res.durationMs,cid};
    }else if(res&&res.error){
     toast(res.error==='permission'?'Please allow microphone access to record voice.':'Could not start voice recording on this device.');
    }
@@ -174,12 +233,18 @@ function renderVoiceControl(box,clipId,label,opts){
   };
   const playBtn=box.querySelector('.vcPlayBtn');
   if(playBtn)playBtn.onclick=async()=>{
-   playBtn.disabled=true;
+   if(window.VoiceClips.isPlaying(clipId)){
+    window.VoiceClips.stop();
+    playBtn.textContent='▶ Play';playBtn.classList.remove('playing');
+    return;
+   }
+   playBtn.textContent='⏸ Pause';playBtn.classList.add('playing');
    try{await window.VoiceClips.play(clipId)}catch(e){}
-   playBtn.disabled=false;
+   playBtn.textContent='▶ Play';playBtn.classList.remove('playing');
   };
   const delBtn=box.querySelector('.vcDelBtn');
   if(delBtn)delBtn.onclick=async()=>{
+   window.VoiceClips.stop();
    await window.VoiceClips.del(clipId);
    if(typeof opts.onDelete==='function')opts.onDelete();
    draw();
@@ -187,21 +252,69 @@ function renderVoiceControl(box,clipId,label,opts){
  };
  draw();
 }
-function renderFamilyVoice(hasKids){
+async function renderFamilyVoice(hasKids){
  const card=$('familyVoiceCard');if(!card)return;
  if(!hasKids){card.hidden=true;return}
  card.hidden=false;
  const kidId=activeKid();
+ const en=isFamilyVoiceEnabled();
+ const tog=$('fvEnabled'),body=$('fvBody');
+ if(tog){
+  tog.checked=en;
+  const sp=tog.nextElementSibling;if(sp)sp.textContent=en?'On':'Off';
+  tog.onchange=()=>{const on=tog.checked;LS.set('fvEnabled',on);if(sp)sp.textContent=on?'On':'Off';if(body)body.classList.toggle('fvOff',!on)};
+ }
+ if(body)body.classList.toggle('fvOff',!en);
  renderVoiceControl($('fvGreetRow'),'greet:'+kidId,'Greeting');
- renderVoiceControl($('fvPraiseRow'),'praise:'+kidId,'Encouragement');
+ const pBox=$('fvPraiseList');
+ if(pBox){
+  const slots=praiseSlotIds(kidId);
+  let visible=1;
+  if(window.VoiceClips){
+   for(let idx=slots.length-1;idx>=1;idx--){
+    if(await window.VoiceClips.has(slots[idx])){visible=idx+1;break}
+   }
+  }
+  const drawPraise=(count)=>{
+   pBox.innerHTML='';
+   for(let idx=0;idx<count;idx++){
+    const row=document.createElement('div');row.className='vcRow';
+    pBox.appendChild(row);
+    const lbl=count===1&&idx===0?'Encouragement':'Encouragement '+(idx+1);
+    renderVoiceControl(row,slots[idx],lbl);
+   }
+   if(count<slots.length){
+    const addB=document.createElement('button');addB.type='button';addB.className='fvAddBtn';
+    addB.textContent='＋ Add another encouragement ('+count+'/5)';
+    addB.onclick=()=>drawPraise(count+1);
+    pBox.appendChild(addB);
+   }
+  };
+  drawPraise(visible);
+ }
+ renderVoiceControl($('fvFinishRow'),'finish:'+kidId,'Completion message');
+}
+function handleCaregiverInputs(commit){
+ const nEl=$('cgName'),cEl=$('cgContact'),nErr=$('cgNameErr'),cErr=$('cgContactErr');
+ if(!nEl||!cEl)return;
+ const nr=validateCaregiverName(nEl.value),cr=validateCaregiverContact(cEl.value);
+ nEl.classList.toggle('inputErr',!nr.ok);
+ if(nErr){nErr.textContent=nr.ok?'':nr.error;nErr.hidden=nr.ok}
+ cEl.classList.toggle('inputErr',!cr.ok);
+ if(cErr){cErr.textContent=cr.ok?'':cr.error;cErr.hidden=cr.ok}
+ if(nr.ok&&cr.ok){saveCaregiver(activeKid(),{name:nr.value,contact:cr.value})}
+ else if(commit&&!nr.ok){toast(nr.error)}
+ else if(commit&&!cr.ok){toast(cr.error)}
 }
 function renderCaregiverSettings(hasKids){
  const card=$('caregiverCard');if(!card)return;
  if(!hasKids){card.hidden=true;if($('cgName'))$('cgName').value='';if($('cgContact'))$('cgContact').value='';return}
  card.hidden=false;
  const kidId=activeKid(),cg=getCaregiver(kidId);
- if($('cgName'))$('cgName').value=cg.name;
- if($('cgContact'))$('cgContact').value=cg.contact;
+ if($('cgName')){$('cgName').value=cg.name;$('cgName').classList.remove('inputErr')}
+ if($('cgContact')){$('cgContact').value=cg.contact;$('cgContact').classList.remove('inputErr')}
+ if($('cgNameErr')){$('cgNameErr').hidden=true;$('cgNameErr').textContent=''}
+ if($('cgContactErr')){$('cgContactErr').hidden=true;$('cgContactErr').textContent=''}
 }
 
 // ---------- child mode (device that received a Send-to-child link) ----------
@@ -238,17 +351,31 @@ function childHome(){migrateChildMode();applyLang();scrubSendButtons();paintVer(
     const b=document.createElement('button');b.className='big childStart';
     b.style.background=r.color||'#4f46e5';b.innerHTML=`<span>${esc(r.emoji||'⭐')} ${esc(r.name||'')}</span>`+(r.sched&&r.sched.on&&r.sched.time?`<span class="schedBadge">⏰ ${esc(fmtTime12(r.sched.time))}</span>`:'');
     b.onclick=()=>start(r.id,'childHome');row.appendChild(b);
-    // v1.3.4 (#4): always render Add to Home Screen buttons on web shared pages (even if opened inside an installed PWA)
-    if(!NATIVE){const hs=document.createElement('button');hs.type='button';hs.className='childHsBtn';
+    // v1.3.5 (#7): hide browser install buttons inside the installed standalone Child app
+    if(!NATIVE&&!isStandalone()){const hs=document.createElement('button');hs.type='button';hs.className='childHsBtn';
       hs.textContent='📲';hs.title=t('pin')||'Add to home screen';hs.setAttribute('aria-label','Add '+(r.name||'routine')+' to home screen');
       hs.onclick=()=>triggerAddToHomeScreen(r);row.appendChild(hs)}
     box.appendChild(row)});
-  if(list.length&&!NATIVE){const wrap=document.createElement('div');wrap.className='childHsAllWrap';
+  if(list.length&&!NATIVE&&!isStandalone()){const wrap=document.createElement('div');wrap.className='childHsAllWrap';
     const allB=document.createElement('button');allB.type='button';allB.id='addAllHsBtn';allB.className='childHsAllBtn';
     allB.textContent='📲 Add all routines to home screen';
     allB.onclick=()=>triggerAddToHomeScreen(null,{all:true});wrap.appendChild(allB);box.appendChild(wrap)}
   if($('trialTag'))$('trialTag').textContent='';
   show('childHome')}
+// v1.3.5 (#8): dedicated landing page for an individually installed routine (Start / Restart, never dumps to all-routines)
+function showSingleLanding(r,restarted){
+ r=r||SINGLE_ROUTINE||(SINGLE_RID&&allR()[SINGLE_RID]);
+ if(!r)return home();
+ SINGLE_RID=r.id;SINGLE_ROUTINE=r;
+ applyLang();scrubSendButtons();paintVer();setHeadFor(r,{single:true});
+ $('lIcon').style.background=r.color||'#4f46e5';$('lIcon').textContent=r.emoji||'⭐';
+ $('lName').textContent=r.name||'Routine';
+ const sub=$('lSub');if(sub){sub.textContent=restarted?'Ready to run again whenever you are.':'';sub.hidden=!restarted}
+ $('lStart').textContent=restarted?'🔄 Restart routine':(t('tapStart')||'▶ Start routine');
+ $('lStart').onclick=()=>start(r.id,'single');
+ const allLnk=$('lAllLink');if(allLnk)allLnk.hidden=true;
+ show('launch');
+}
 function askParentGate(){const a=2+Math.floor(Math.random()*8),b=2+Math.floor(Math.random()*8);
   const ans=prompt(t('parentGate',{a,b})||('Parent: what is '+a+' + '+b+'?'));
   if(ans==null)return false;
@@ -257,6 +384,7 @@ function askParentGate(){const a=2+Math.floor(Math.random()*8),b=2+Math.floor(Ma
 // v1.2.15: tapping "DigiMaa" at the top goes to the home page (asks first if a routine is running)
 function goHome(){if(!$('run').hidden){if(active||finished)return askStop();return leaveRun()}
  if(!$('edit').hidden)return editBack();
+ if(SINGLE_RID)return showSingleLanding(SINGLE_ROUTINE,true);
  if(!$('ob').hidden&&!Object.keys(allR()).length)return; // first-time setup: nothing to go back to yet
  home()}
 (function(){const lg=$('appLogo');if(!lg||lg._homeWired)return;lg._homeWired=true;lg.setAttribute('role','link');lg.tabIndex=0;lg.style.cursor='pointer';
@@ -298,7 +426,7 @@ function home(){if(isChildMode())return childHome();markParentDevice();syncHomeU
  $('kid').classList.remove('inputErr');if($('kidErr')){$('kidErr').hidden=true;$('kidErr').textContent=''}
  $('praiseSel').value=setting('praise','every');
  const ckVal=String(setting('checkin',120));$('checkSel').value=['0','60','120','180','240','300'].includes(ckVal)?ckVal:'120';
- $('tempSel').value=setting('tempUnit','auto');renderKids();$('useWeather').checked=setting('weather',true);renderCity();
+ $('tempSel').value=setting('tempUnit','auto');renderKids();renderCity();
  const R=allR();
  // v1.2.19: migrate any legacy routine without a kid owner to the first profile so it never leaks across profiles
  if(hasKids){let mig=false;const firstKid=kAll[0].id;Object.values(R).forEach(r=>{if(r&&!r.kid){r.kid=firstKid;mig=true}});if(mig)LS.set('routines',R)}
@@ -325,12 +453,15 @@ function home(){if(isChildMode())return childHome();markParentDevice();syncHomeU
    ((!NATIVE&&!isStandalone())?`<button type="button" id="copyCodeHome">📋 ${esc(t('copyCode'))}</button><p class="muted small">${esc(t('hsCheckUrl'))}</p>`:'');
   $('sendChildBtn').onclick=()=>sendToChild();const cc=$('copyCodeHome');if(cc)cc.onclick=copyRoutineCode}
  else{const box=$('shareBox');if(box)box.remove()}}
-if($('cgName'))$('cgName').oninput=()=>saveCaregiver(activeKid(),{name:$('cgName').value,contact:$('cgContact')?$('cgContact').value:''});
-if($('cgContact'))$('cgContact').oninput=()=>saveCaregiver(activeKid(),{name:$('cgName')?$('cgName').value:'',contact:$('cgContact').value});
+if($('cgName')){$('cgName').oninput=()=>handleCaregiverInputs(false);$('cgName').onchange=()=>handleCaregiverInputs(true)}
+if($('cgContact')){$('cgContact').oninput=()=>handleCaregiverInputs(false);$('cgContact').onchange=()=>handleCaregiverInputs(true)}
 async function deleteRoutine(r){if(!r||!r.id)return;
  const q=`Delete '${r.name}' and all its steps?`;
  if(!(await askYesNo(q,t('del'),t('noB'),true)))return;
- const R=allR();delete R[r.id];saveR(R);
+ const R=allR();delete R[r.id];
+ const sIds=LS.get('shareIds',null);if(Array.isArray(sIds))LS.set('shareIds',sIds.filter(x=>x!==r.id));
+ try{localStorage.removeItem('pin_'+r.id)}catch(e){}
+ saveR(R);
  if(window.VoiceClips){window.VoiceClips.deleteByPrefix('step:'+r.id+':');(r.steps||[]).forEach(x=>{if(x&&x.clipId)window.VoiceClips.del(x.clipId)})}
  syncAllSchedules(false);
  if(EDR&&EDR.id===r.id){EDR=null;EDR0=''}home()}
@@ -344,14 +475,15 @@ function handleHomeKidName(commit){const inp=$('kid'),err=$('kidErr');if(!inp||!
  if(commit){const id=activeKid();const others=kids().filter(x=>x.id!==id);const nm=res.value||nextPersonName(others);setKidName(nm);const ch=document.querySelector('#kidBar [data-kid="'+id+'"]');if(ch)ch.textContent='👤 '+nm;else renderKids();queueSyncUrl()}}
 $('kid').oninput=()=>handleHomeKidName(false);
 $('kid').onchange=()=>handleHomeKidName(true);
-$('tempSel').onchange=()=>{LS.set('tempUnit',$('tempSel').value);queueSyncUrl()};$('praiseSel').onchange=()=>{LS.set('praise',$('praiseSel').value);queueSyncUrl()};$('checkSel').onchange=()=>{LS.set('checkin',+$('checkSel').value);queueSyncUrl()};$('useWeather').onchange=()=>{LS.set('weather',$('useWeather').checked);queueSyncUrl()};
-let _cityDeb=null,_cityReq=0;
+$('tempSel').onchange=()=>{LS.set('tempUnit',$('tempSel').value);queueSyncUrl()};$('praiseSel').onchange=()=>{LS.set('praise',$('praiseSel').value);queueSyncUrl()};$('checkSel').onchange=()=>{LS.set('checkin',+$('checkSel').value);queueSyncUrl()};
+let _cityDeb=null,_cityReq=0,_citySugReq=0;
 $('city').oninput=()=>{clearTimeout(_cityDeb);const v=($('city').value||'').trim();
- if(!v){_cityDeb=setTimeout(()=>setCity(''),350);return}
- // Auto-resolve 5-digit US ZIP codes or city/state names (>=3 chars, not partial 1-4 digit numbers)
- if(/^\d{5}$/.test(v)||(v.length>=3&&!/^\d{1,4}$/.test(v))){_cityDeb=setTimeout(()=>setCity($('city').value),650)}};
-$('city').onchange=()=>{clearTimeout(_cityDeb);setCity($('city').value)};
-$('city').onkeydown=e=>{if(e.key==='Enter'){clearTimeout(_cityDeb);setCity($('city').value)}};
+ if(!v){hideCitySuggest();_cityDeb=setTimeout(()=>setCity(''),300);return}
+ if(/^\d{5}$/.test(v)){hideCitySuggest();_cityDeb=setTimeout(()=>setCity(v),450);return}
+ if(v.length>=2&&!/^\d{1,4}$/.test(v)){_cityDeb=setTimeout(()=>fetchCitySuggestions(v),300)}else{hideCitySuggest()}};
+$('city').onchange=()=>{clearTimeout(_cityDeb);setTimeout(()=>{if(!$('citySuggest')||$('citySuggest').hidden)setCity($('city').value)},150)};
+$('city').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(_cityDeb);hideCitySuggest();setCity($('city').value)}else if(e.key==='Escape'){hideCitySuggest()}};
+document.addEventListener('click',e=>{const box=$('citySuggest'),inp=$('city');if(box&&!box.hidden&&e.target!==inp&&!box.contains(e.target))hideCitySuggest()});
 $('newR').onclick=()=>{markParentDevice();canCreate()?startWizard(true):show('paywall')};
 function nextPersonName(k){const used=new Set((k||[]).map(x=>(x.name||'').trim().toLowerCase()));let n=1;while(used.has(String(t('personDef',{n})||'Person '+n).toLowerCase()))n++;return t('personDef',{n})||('Person '+n)}
 function ensureKidNamed(id){const k=kids();if(!k.length){const x={id:'k1',name:nextPersonName([])};LS.set('kids',[x]);LS.set('kidActive','k1');return x}const x=k.find(y=>y.id===id)||k[0];if(x&&!(x.name||'').trim()){x.name=nextPersonName(k);LS.set('kids',k)}return x}
@@ -378,10 +510,11 @@ function renderKids(){const k=kids(),a=activeKid(),bar=$('kidBar'),hasR=Object.k
   d.onclick=async()=>{const id=activeKid(),nm=kidName(id)||nextPersonName(k);
    if(!(await askYesNo(t('delKidQ',{n:nm}),t('del'),t('noB'),true)))return;
    const k2=kids().filter(x=>x.id!==id);LS.set('kids',k2);LS.set('kidActive',k2.length?k2[0].id:'');
-   const R=allR();Object.keys(R).forEach(rid=>{if(R[rid]&&(R[rid].kid===id||(!k2.length&&!R[rid].kid))){if(window.VoiceClips)window.VoiceClips.deleteByPrefix('step:'+rid+':');delete R[rid]}});
+   const R=allR();const removedIds=new Set();Object.keys(R).forEach(rid=>{if(R[rid]&&(R[rid].kid===id||(!k2.length&&!R[rid].kid))){removedIds.add(rid);if(window.VoiceClips)window.VoiceClips.deleteByPrefix('step:'+rid+':');try{localStorage.removeItem('pin_'+rid)}catch(e){}delete R[rid]}});
+   const sIds=LS.get('shareIds',null);if(Array.isArray(sIds))LS.set('shareIds',sIds.filter(x=>!removedIds.has(x)));
    const cgMap=allCaregivers();delete cgMap[id];LS.set('caregivers',cgMap);
    const hiMap=allHistory();delete hiMap[id];LS.set('history',hiMap);
-   if(window.VoiceClips){window.VoiceClips.del('greet:'+id);window.VoiceClips.del('praise:'+id)}
+   if(window.VoiceClips){window.VoiceClips.del('greet:'+id);window.VoiceClips.deleteByPrefix('praise:'+id);window.VoiceClips.del('finish:'+id)}
    if(!k2.length){
     // v1.2.19 + v1.3.0: reset profile-related settings, caregiver contact, history & voice clips when the last remaining profile is deleted
     LS.set('mode','touch');LS.set('tempUnit','auto');LS.set('praise','every');LS.set('checkin',120);
@@ -457,11 +590,11 @@ function renderOb(){const B=$('obBody'),p=wiz.page,s=S();applyLang();
   const add=()=>{const v=capFirst($('ownIn').value.trim());if(v){wiz.items.push({text:v,emoji:'⭐',on:true});renderOb();$('ownIn').focus()}};$('ownAdd').onclick=add;$('ownIn').onkeydown=e=>{if(e.key==='Enter')add()};
   wireDrag($('slist'));wireMics()}
  else if(p==='look'){const r=wiz.draft;B.innerHTML=`<div class="q">${esc(t('lookQ'))}</div><div class="bigicon" style="background:${r.color}">${r.emoji}</div>
-  <div class="inrow"><input id="rnIn" autocapitalize="sentences" value="${esc(r.name)}" aria-label="${esc(t('rName'))}">${micBtn('rnIn')}</div>
+  <div class="inrow"><input id="rnIn" autocapitalize="sentences" value="${esc(r.name)}" aria-label="${esc(t('rName'))}">${micBtn('rnIn')}</div><span id="rnInErr" class="fieldErr" hidden></span>
   <div class="chips">${EMOJIS.map(e=>`<button class="chip emo${r.emoji===e?' on':''}" data-e="${e}">${e}</button>`).join('')}</div>
   <div class="chips">${COLORS.map(c=>`<button class="sw${r.color===c?' on':''}" data-c2="${c}" style="background:${c}"></button>`).join('')}</div>
   <label>⏰ ${esc(t('doneBy'))}<input type="time" id="dbIn" value="${r.doneBy||''}"></label>`;
-  $('rnIn').oninput=e=>{const el=e.target;const pos=el.selectionStart;const cap=capFirst(el.value);if(cap!==el.value){el.value=cap;try{el.setSelectionRange(pos,pos)}catch(_){}}r.name=el.value;wiz.customName=true};
+  $('rnIn').oninput=e=>{const el=e.target;const pos=el.selectionStart;const cap=capFirst(el.value);if(cap!==el.value){el.value=cap;try{el.setSelectionRange(pos,pos)}catch(_){}}r.name=el.value;wiz.customName=true;el.classList.remove('inputErr');if($('rnInErr')){$('rnInErr').hidden=true;$('rnInErr').textContent=''}};
   $('dbIn').onchange=e=>r.doneBy=e.target.value;
   B.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{r.emoji=b.dataset.e;wiz.customEmoji=true;renderOb()});B.querySelectorAll('[data-c2]').forEach(b=>b.onclick=()=>{r.color=b.dataset.c2;wiz.customColor=true;renderOb()});wireMics()}
  else if(p==='prefs'){const m=setting('mode','touch'),kn=kidName(activeKid()),shownKn=isDefaultPersonName(kn)?'':kn;
@@ -489,9 +622,25 @@ $('obBack').onclick=()=>{const i=wiz.pages.indexOf(wiz.page);if(i>0){wiz.page=wi
 $('obNext').onclick=()=>{const p=wiz.page;
  if(p==='hs'){wiz={};return home()}
  if(p==='steps'){if(!wiz.items.some(x=>x.on))return;const keep=(wiz.draft&&wiz.draftType===wiz.type)?wiz.draft:null;wiz.draft=makeRoutine(wiz.type,wiz.items);wiz.draftType=wiz.type;if(keep){wiz.draft.id=keep.id;if(wiz.customName)wiz.draft.name=keep.name;if(wiz.customEmoji)wiz.draft.emoji=keep.emoji;if(wiz.customColor)wiz.draft.color=keep.color;wiz.draft.doneBy=keep.doneBy}}
- if(p==='look'&&wiz.draft){wiz.draft.name=capFirst((wiz.draft.name||'').trim())||t('makeOwn')}
+ if(p==='look'&&wiz.draft){
+  const nm=capFirst((wiz.draft.name||'').trim())||t('makeOwn');
+  if(isDuplicateRoutineName(nm,activeKid(),wiz.draft.id)){
+   if($('rnIn')){$('rnIn').classList.add('inputErr');$('rnIn').focus()}
+   if($('rnInErr')){$('rnInErr').textContent=DUP_ROUTINE_MSG;$('rnInErr').hidden=false}
+   toast(DUP_ROUTINE_MSG);return;
+  }
+  wiz.draft.name=nm;
+ }
  if(p==='prefs'&&$('kidIn')){const vr=validatePersonName($('kidIn').value),err=$('kidInErr');if(!vr.ok){$('kidIn').classList.add('inputErr');if(err){err.textContent=vr.error;err.hidden=false}$('kidIn').focus();return}setKidName(vr.value)}
- if(isCreatePage(p)&&wiz.draft){LS.set('setupDone',true);ensureKidNamed(activeKid());wiz.draft.kid=activeKid();const R=allR();wiz.draft.name=capFirst((wiz.draft.name||'').trim())||t('makeOwn');R[wiz.draft.id]=wiz.draft;saveR(R);OB_R=wiz.draft;syncHomeUrl(wiz.draft)}
+ if(isCreatePage(p)&&wiz.draft){
+  const nm=capFirst((wiz.draft.name||'').trim())||t('makeOwn');
+  if(isDuplicateRoutineName(nm,activeKid(),wiz.draft.id)){
+   if($('rnIn')){$('rnIn').classList.add('inputErr');$('rnIn').focus()}
+   if($('rnInErr')){$('rnInErr').textContent=DUP_ROUTINE_MSG;$('rnInErr').hidden=false}
+   toast(DUP_ROUTINE_MSG);return;
+  }
+  LS.set('setupDone',true);ensureKidNamed(activeKid());wiz.draft.kid=activeKid();const R=allR();wiz.draft.name=nm;R[wiz.draft.id]=wiz.draft;saveR(R);OB_R=wiz.draft;syncHomeUrl(wiz.draft)
+ }
  wiz.page=wiz.pages[wiz.pages.indexOf(p)+1];renderOb()};
 // ---------- children ----------
 function kids(){let k=LS.get('kids',null);if(k===null){k=[{id:'k1',name:setting('kid','')}];LS.set('kids',k);LS.set('kidActive','k1')}return Array.isArray(k)?k:[]}
@@ -608,8 +757,9 @@ function syncHomeUrl(r){if(NATIVE||isStandalone())return;
 function iconDataUrl(r,size=180){const c=document.createElement('canvas');c.width=c.height=size;const g=c.getContext('2d');g.fillStyle=r.color||'#4f46e5';g.fillRect(0,0,size,size);
  g.font=`${size*.6}px serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(r.emoji||'⭐',size/2,size*.55);return c.toDataURL('image/png')}
 function setHeadFor(r,opts){opts=opts||{};const isAll=!!opts.all,isSingle=!!opts.single;
- document.title=(!isAll&&r)?r.name:'DigiMaa';if($('appTitle'))$('appTitle').content=(!isAll&&r)?r.name:'DigiMaa';
- if($('touchIcon'))$('touchIcon').href=(!isAll&&r)?iconDataUrl(r,180):'icon-192.png';
+ const title=isAll?'DigiMaa Routines':(r?r.name:'DigiMaa');
+ document.title=title;if($('appTitle'))$('appTitle').content=title;
+ if($('touchIcon'))$('touchIcon').href=isAll?'child-icon-192.png':(r?iconDataUrl(r,180):'icon-192.png');
  _manifestMode=isAll?'all':(r&&isSingle?'single:'+r.id:(r?'routine:'+r.id:'default'));
  if(IOS_UA){ensureStaticManifest();return}
  let man=$('manifest');if(!man){man=document.createElement('link');man.rel='manifest';man.id='manifest';document.head.appendChild(man)}
@@ -641,7 +791,7 @@ function importSetup(data,id,asChild,opts){opts=opts||{};if(!data||!data.r)retur
   else if(R[rid]&&R[rid].fromShare&&!opts.single){
    Object.keys(R).forEach(k=>{if(k!==rid&&R[k]&&R[k].fromShare)delete R[k]});
    LS.set('shareIds',[rid])}
-  else if(R[rid]&&R[rid].fromShare&&opts.single){const s=LS.get('shareIds',null);if(!Array.isArray(s)||!s.length)LS.set('shareIds',[rid]);else if(!s.includes(rid)){s.push(rid);LS.set('shareIds',s)}}
+  else if(R[rid]&&R[rid].fromShare&&opts.single){/* v1.3.5 (#9): single-routine shortcut never pollutes the all-routines shareIds list */}
   saveR(R);return true}
 function sharedList(){const R=allR(),s=LS.get('shareIds',null);let list=Object.values(R).filter(Boolean);
  if(Array.isArray(s)&&s.length){const f=s.map(id=>R[id]).filter(Boolean);if(f.length)list=f}
@@ -661,24 +811,25 @@ function openHomeScreenModal(r,opts){opts=opts||{};const isAll=!!opts.all;_hsMod
  let m=$('hsModal');if(m)m.remove();m=document.createElement('div');m.id='hsModal';m.className='askBox';
  m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');
  const title=isAll?'Add all routines to home screen':t('homeTitle',{r:(r&&r.name)||'DigiMaa'});
- const iconHtml=isAll?'<div class="bigicon" style="background:#4f46e5">⭐</div>':`<div class="bigicon" style="background:${(r&&r.color)||'#4f46e5'}">${(r&&r.emoji)||'⭐'}</div>`;
+ const iconHtml=isAll?'<div class="bigicon" style="background:linear-gradient(135deg,#06b6d4,#0284c7)">⭐</div>':`<div class="bigicon" style="background:${(r&&r.color)||'#4f46e5'}">${(r&&r.emoji)||'⭐'}</div>`;
  const expectedMode=isAll?'all':(r?'single:'+r.id:'default');
- const canPrompt=!NATIVE&&!isStandalone()&&deferredPrompt&&_manifestMode===expectedMode;
+ const canPrompt=!NATIVE&&!isStandalone()&&!isInAppBrowser()&&deferredPrompt&&_manifestMode===expectedMode;
+ const cleanTarget=isAll?childPinUrl(sharedList()[0]||primaryRoutine()):singlePinUrl(r);
  let body='';
  if(PLATFORM==='android'&&!isAll&&r&&NP('RoutineShortcuts')){
   body=`<p>${esc(t('hsNativeA',{r:r.name}))}</p><button type="button" class="big" id="hsModalPin">📲 ${esc(t('pin'))}</button>`;
  }else if(PLATFORM==='ios'&&!isAll&&r){
   body=`<p>${esc(t('hsNativeI',{r:r.name}))}</p><code id="hsModalLnk">digimaa://run?r=${r.id}</code><button type="button" id="hsModalCp">${esc(t('copyLink'))}</button>`;
- }else if(isStandalone()){
-  const targetUrl=isAll?allInstallUrl():singleInstallUrl(r);
-  body=`<p>${esc(isAll?'Open this link in Chrome or Safari, then tap “Add to Home screen” to install all routines.':'Open this routine in Chrome or Safari, then tap “Add to Home screen” to add a shortcut for '+((r&&r.name)||'this routine')+'.')}</p><a class="big" style="text-align:center;text-decoration:none" href="${esc(targetUrl)}" target="_blank" rel="noopener">🌐 Open in browser</a>`;
+ }else if(isInAppBrowser()||isStandalone()){
+  const openHref=(!IOS_UA&&/Android/i.test(navigator.userAgent||''))?androidChromeIntent(cleanTarget):cleanTarget;
+  body=`<p>${esc(isAll?'Open this link in Chrome or Safari, then tap “Add to Home screen” to install DigiMaa Routines.':'Open this link in Chrome or Safari, then tap “Add to Home screen” to add a shortcut for '+((r&&r.name)||'this routine')+'.')}</p><a class="big" id="hsModalBrowser" style="text-align:center;text-decoration:none" href="${esc(openHref)}" target="_blank" rel="noopener">🌐 Open in browser</a><button type="button" id="hsModalCopyUrl" style="width:100%;margin-top:6px">📋 Copy link for browser</button>`;
  }else if(IOS_UA){
   const lead=isAll?'Add all your DigiMaa routines to your Home Screen:':t('hsIOSTitle',{r:(r&&r.name)||'DigiMaa'});
   body=`<div class="hsGuide"><p class="hsLead">${esc(lead)}</p><ol class="hsSteps"><li><div class="hsIcon share" aria-hidden="true"><svg viewBox="0 0 24 24" width="36" height="36"><path fill="#4f46e5" d="M12 3l4 4h-3v8h-2V7H8l4-4zm-7 14h14v2H5v-2z"/></svg></div><div>${esc(t('hsIOS1'))}</div></li><li><div class="hsIcon">＋⬜</div><div>${esc(t('hsIOS2'))}</div></li><li><div class="hsIcon">✓</div><div>${esc(t('hsIOS3'))}</div></li></ol></div>`;
  }else if(canPrompt){
   body=`<p>${esc(title)}</p><button type="button" class="big" id="hsModalInstall">📲 ${esc(t('hsAdd'))}</button>`;
  }else{
-  body=`<p>${esc(isAll?'In your browser menu (⋮), tap “Add to Home screen” (or “Install app”) to access all your routines in one tap.':t('hsAndroidGuide',{r:(r&&r.name)||'DigiMaa'}))}</p>`;
+  body=`<p>${esc(isAll?'In Chrome’s menu (⋮), tap “Add to Home screen” → “Install” (or “Create shortcut”) to add DigiMaa Routines.':'In Chrome’s menu (⋮), tap “Add to Home screen” → “Create shortcut” to add an icon for '+((r&&r.name)||'this routine')+'.')}</p>`;
  }
  m.innerHTML=`<div class="askIn hsModalIn"><div class="hsModalHead"><h3>${esc(title)}</h3><button type="button" class="hsCloseBtn" id="hsModalX" aria-label="Close">✕</button></div>${iconHtml}${body}<button type="button" class="big askNo" id="hsModalClose">Close</button></div>`;
  document.body.appendChild(m);
@@ -693,6 +844,7 @@ function openHomeScreenModal(r,opts){opts=opts||{};const isAll=!!opts.all;_hsMod
  m.onclick=e=>{if(e.target===m)close()};
  if($('hsModalPin'))$('hsModalPin').onclick=()=>{NP('RoutineShortcuts').pin({id:r.id,label:r.name,emoji:r.emoji,color:r.color}).then(()=>{close();toast('Added to home screen!')}).catch(e=>alert(e.message||e))};
  if($('hsModalCp'))$('hsModalCp').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText($('hsModalLnk').textContent);$('hsModalCp').textContent=t('copied')};
+ if($('hsModalCopyUrl'))$('hsModalCopyUrl').onclick=()=>{if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(cleanTarget).then(()=>toast(t('linkCopied')||'Link copied!')).catch(()=>{});else toast(t('linkCopied')||'Link copied!')};
  if($('hsModalInstall'))$('hsModalInstall').onclick=async()=>{if(!deferredPrompt)return;deferredPrompt.prompt();try{await deferredPrompt.userChoice}catch(e){}deferredPrompt=null;close()}}
 async function triggerAddToHomeScreen(r,opts){opts=opts||{};const isAll=!!opts.all;
  if(!isAll&&r){
@@ -782,23 +934,26 @@ async function routeLaunch(url){const{id,data,share,child,single}=await extractP
  const r=allR()[rid];if(!r)return false;
  if(imported||share)try{sessionStorage.setItem('dmShareImport',rid)}catch(e){}
  if(!canRun()){show('paywall');return true}
- // v1.3.4 (#5/#6): dedicated install URLs set the exact manifest synchronously before beforeinstallprompt fires
+ // v1.3.5 (#6): strip install=1/all from URL after reading installMode so Chrome "Create shortcut" NEVER bookmarks the install modal!
  if(installMode==='1'&&single){
   if(wantChild)enableChildMode();
+  if(!NATIVE){try{history.replaceState(null,'',singlePinUrl(r))}catch(e){}}
   setHeadFor(r,{single:true});
   if(isChildMode())childHome();else home();
-  setHeadFor(r,{single:true}); // keep single-routine manifest active after rendering background list
+  setHeadFor(r,{single:true});
   openHomeScreenModal(r,{all:false});return true}
  if(installMode==='all'){
   if(wantChild)enableChildMode();
+  if(!NATIVE){try{history.replaceState(null,'',childPinUrl(r))}catch(e){}}
   setHeadFor(null,{all:true});
   childHome();
   openHomeScreenModal(null,{all:true});return true}
- // v1.2.19: Individual routine Home Screen icon (?single=1) opens straight into that single routine!
+ // v1.3.5 (#8/#9): Individual routine Home Screen icon (?single=1) runs in isolated single-routine mode
  if(single){
+  SINGLE_RID=rid;SINGLE_ROUTINE=r;
   if(wantChild)enableChildMode();
   setHeadFor(r,{single:true});
-  start(rid,isChildMode()?'childHome':'home');return true}
+  start(rid,'single');return true}
  // v1.2.18+: Shared links ALWAYS open directly on the simpler routines page (Simple mode) — never the intermediate setup page
  if(share||child||imported||!!data||isChildMode()){
   enableChildMode();
@@ -815,45 +970,95 @@ const F_COUNTRIES=['US','PR','GU','VI','AS','MP','UM','LR','BS','BZ','KY','PW','
 let TEMP_C=null;
 function regionFromDevice(){for(const l of [...(navigator.languages||[]),navigator.language,Intl.DateTimeFormat().resolvedOptions().locale]){try{const r=new Intl.Locale(l).maximize().region;if(r&&/^[A-Z]{2}$/.test(r))return r}catch(e){}}return null}
 function useF(){const o=setting('tempUnit','auto');if(o==='F')return true;if(o==='C')return false;const ci=setting('city',null);const c=(ci&&ci.cc)||setting('country',null)||regionFromDevice();return F_COUNTRIES.includes(c)}
-function timeoutFetch(url,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(url,{signal:c.signal,credentials:'omit',referrerPolicy:'no-referrer'}).finally(()=>clearTimeout(t))}
-// v1.3.4 (#1): fetch JSON with CapacitorHttp native fallback so Android WebView never silently drops Open-Meteo requests
+function timeoutFetch(url,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(url,{signal:c.signal,cache:'no-store',credentials:'omit'}).finally(()=>clearTimeout(t))}
+// v1.3.5 (#4): on native Capacitor (Android/iOS), prefer CapacitorHttp first (never blocked by WebView CORS/TLS quirks) with fetch fallback
 async function fetchJson(url,ms){
- try{
-  const r=await timeoutFetch(url,ms);
-  if(r&&r.ok)return await r.json();
- }catch(e){}
  const CH=NATIVE&&Cap&&Cap.Plugins&&Cap.Plugins.CapacitorHttp;
- if(CH&&typeof CH.get==='function'){
-  const r=await CH.get({url,connectTimeout:ms,readTimeout:ms});
-  if(r&&r.status>=200&&r.status<300)return typeof r.data==='string'?JSON.parse(r.data):r.data;
+ if(CH){
+  try{
+   const r=typeof CH.get==='function'
+    ?await CH.get({url,connectTimeout:ms,readTimeout:ms})
+    :(typeof CH.request==='function'?await CH.request({method:'GET',url,connectTimeout:ms,readTimeout:ms}):null);
+   if(r&&r.status>=200&&r.status<300){
+    const data=typeof r.data==='string'?JSON.parse(r.data):r.data;
+    if(data&&typeof data==='object')return data;
+   }
+  }catch(e){}
  }
+ const r=await timeoutFetch(url,ms);
+ if(r&&r.ok)return await r.json();
  throw new Error('fetch-failed');
 }
 const okCity=c=>c&&typeof c.name==='string'&&isFinite(c.lat)&&isFinite(c.lon)&&Math.abs(c.lat)<=90&&Math.abs(c.lon)<=180;
-function cityPack(){const c=setting('city',null);return okCity(c)?{n:c.name,a:c.lat,o:c.lon,c:c.cc||''}:null}
+function cityPack(){const c=setting('city',null);return okCity(c)?{n:c.label||c.name,a:c.lat,o:c.lon,c:c.cc||''}:null}
 function cityUnpack(p){const c=p&&{name:String(p.n||p.name||'').slice(0,80),label:String(p.n||p.name||'').slice(0,80),lat:+(p.a??p.lat),lon:+(p.o??p.lon),cc:/^[A-Z]{2}$/.test(p.c||p.cc||'')?(p.c||p.cc):''};return okCity(c)?c:null}
-async function findCity(name){const q=String(name||'').trim().slice(0,80);if(q.length<2)return null;
- const d=await fetchJson('https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&language='+encodeURIComponent(L)+'&name='+encodeURIComponent(q),6000);
- const r=d&&d.results&&d.results[0];if(!r)return null;
- const c={name:q,label:[r.name,r.admin1,r.country].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(', '),lat:Math.round(r.latitude*100)/100,lon:Math.round(r.longitude*100)/100,cc:/^[A-Z]{2}$/.test(r.country_code||'')?r.country_code:''};
- return okCity(c)?c:null}
-function renderCity(msg){const c=setting('city',null),inp=$('city'),info=$('cityInfo');if(!inp||!info)return;if(document.activeElement!==inp)inp.value=okCity(c)?c.name:'';
+function mapGeoResult(r){
+ const label=[r.name,r.admin1,r.country].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(', ');
+ return {name:label||r.name,label,lat:Math.round(r.latitude*100)/100,lon:Math.round(r.longitude*100)/100,cc:/^[A-Z]{2}$/.test(r.country_code||'')?r.country_code:''};
+}
+async function searchCities(query,count=6){
+ const q=String(query||'').trim().slice(0,80);if(q.length<2)return [];
+ const d=await fetchJson('https://geocoding-api.open-meteo.com/v1/search?count='+count+'&format=json&language='+encodeURIComponent(L)+'&name='+encodeURIComponent(q),6000);
+ let arr=(d&&Array.isArray(d.results))?d.results:[];
+ if(!arr.length&&q.includes(',')){
+  const parts=q.split(',').map(s=>s.trim()).filter(Boolean);
+  if(parts[0]&&parts[0].length>=2){
+   const d2=await fetchJson('https://geocoding-api.open-meteo.com/v1/search?count=10&format=json&language='+encodeURIComponent(L)+'&name='+encodeURIComponent(parts[0]),6000);
+   arr=(d2&&Array.isArray(d2.results))?d2.results:[];
+   if(parts[1]){
+    const hint=parts[1].toLowerCase();
+    const filt=arr.filter(r=>[r.admin1,r.country,r.country_code].some(x=>x&&String(x).toLowerCase().includes(hint)));
+    if(filt.length)arr=filt;
+   }
+  }
+ }
+ const seen=new Set();
+ return arr.map(mapGeoResult).filter(c=>{if(!okCity(c)||seen.has(c.label))return false;seen.add(c.label);return true}).slice(0,count);
+}
+async function findCity(name){const list=await searchCities(name,1);return list[0]||null}
+function hideCitySuggest(){const box=$('citySuggest');if(box){box.hidden=true;box.innerHTML=''}}
+function selectCityObj(c){
+ hideCitySuggest();
+ if(!okCity(c))return;
+ LS.set('city',c);if(c.cc)LS.set('country',c.cc);
+ TEMP_C=null;WX=null;
+ if($('city'))$('city').value=c.label||c.name;
+ renderCity();queueSyncUrl();getWeather(true);
+}
+async function fetchCitySuggestions(q){
+ const reqId=++_citySugReq;
+ const box=$('citySuggest');if(!box)return;
+ try{
+  const list=await searchCities(q,6);
+  if(reqId!==_citySugReq)return;
+  if(!list.length){hideCitySuggest();return}
+  box.innerHTML='';
+  list.forEach(c=>{
+   const li=document.createElement('li');li.setAttribute('role','option');li.textContent=c.label;
+   li.onmousedown=e=>{e.preventDefault();selectCityObj(c)};
+   li.onclick=()=>selectCityObj(c);
+   box.appendChild(li);
+  });
+  box.hidden=false;
+ }catch(e){if(reqId===_citySugReq)hideCitySuggest()}
+}
+function renderCity(msg){const c=setting('city',null),inp=$('city'),info=$('cityInfo');if(!inp||!info)return;if(document.activeElement!==inp)inp.value=okCity(c)?(c.label||c.name):'';
  info.textContent=msg||(okCity(c)?t('cityFound',{c:c.label||c.name}):t('cityHelp'))}
-async function setCity(v){v=String(v||'').trim();const reqId=++_cityReq;
+async function setCity(v){v=String(v||'').trim();const reqId=++_cityReq;hideCitySuggest();
  if(!v){LS.set('city',null);TEMP_C=null;WX=null;renderCity();queueSyncUrl();return}
- const cur=setting('city',null);if(okCity(cur)&&cur.name.toLowerCase()===v.toLowerCase()){renderCity();return}
+ const cur=setting('city',null);if(okCity(cur)&&(cur.name.toLowerCase()===v.toLowerCase()||(cur.label||'').toLowerCase()===v.toLowerCase())){renderCity();return}
  renderCity('…');let c=null;try{c=await findCity(v)}catch(e){if(reqId!==_cityReq)return;return renderCity(t('cityErr'))}
  if(reqId!==_cityReq)return;
- if(!c)return renderCity(t('cityNone'));LS.set('city',c);if(c.cc)LS.set('country',c.cc);TEMP_C=null;WX=null;renderCity();queueSyncUrl();getWeather()}
+ if(!c)return renderCity(t('cityNone'));LS.set('city',c);if(c.cc)LS.set('country',c.cc);TEMP_C=null;WX=null;renderCity();queueSyncUrl();getWeather(true)}
 // Forecast for the parent's city (cached 1 h). Cold → jacket, rain → raincoat/umbrella, hot → light clothes, sunscreen, water.
-let WX=null,_wxFlight=null,_wxFlightKey=''; // {at,key,t,tmax,rain}
+let WX=null,_wxFlight=null,_wxFlightKey='';
 const RAIN_CODES=[51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99];
 function parseWx(d){const c=d&&d.current,y=d&&d.daily;if(!c||typeof c.temperature_2m!=='number')return null;
  const pp=y&&y.precipitation_probability_max&&y.precipitation_probability_max[0],tm=y&&y.temperature_2m_max&&y.temperature_2m_max[0];
  return {t:c.temperature_2m,tmax:typeof tm==='number'?tm:c.temperature_2m,rain:(typeof pp==='number'&&pp>=50)||(+c.precipitation>0.1)||RAIN_CODES.includes(+c.weather_code)}}
 function getWeather(force){
  if(typeof navigator!=='undefined'&&navigator.onLine===false){WX=null;TEMP_C=null;return Promise.resolve(null)}
- const c=setting('city',null);if(!setting('weather',true)||!okCity(c)){WX=null;TEMP_C=null;return Promise.resolve(null)}
+ const c=setting('city',null);if(!okCity(c)){WX=null;TEMP_C=null;return Promise.resolve(null)}
  const key=(+c.lat).toFixed(2)+','+(+c.lon).toFixed(2);
  if(!force&&WX&&WX.key===key&&Date.now()-WX.at<36e5)return Promise.resolve(WX);
  if(_wxFlight&&_wxFlightKey===key)return _wxFlight;
@@ -888,9 +1093,9 @@ const later=(ms,f)=>{const r=run;tm.push(setTimeout(()=>{if(active&&!paused&&r==
 const clr=()=>{tm.forEach(clearTimeout);tm=[];clearTimeout(check);if(typeof Chime!=='undefined')Chime.stop()};
 // Shower reminders keep the microphone listening like every other step so iPhone stays at the same (louder) volume level;
 // anything heard in the shower is ignored by heard()/userDone(), so Done still can't be triggered there (v1.2.10)
-async function shSay(x){const my=run;if(voice)await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.speak(x,{noCue:true});if(voice&&active&&!paused&&my===run)Speech.listen()}
-async function say(x,o,autoListen=true){const my=run;if(voice)await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.speak(x,o);if(autoListen&&voice&&active&&!paused&&!greetingPhase&&my===run)Speech.listen()}
-async function sayClip(clipId,fallbackText,o,autoListen=true){const my=run;if(voice)await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.playClipOrSpeak(clipId,fallbackText,o);if(autoListen&&voice&&active&&!paused&&!greetingPhase&&my===run)Speech.listen()}
+async function shSay(x){const my=run;if(voice&&(Speech._listening||Speech._starting||Speech._on))await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.speak(x,{noCue:true});if(voice&&active&&!paused&&my===run)Speech.listen()}
+async function say(x,o,autoListen=true){const my=run;if(voice&&(Speech._listening||Speech._starting||Speech._on))await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.speak(x,o);if(autoListen&&voice&&active&&!paused&&!greetingPhase&&my===run)Speech.listen()}
+async function sayClip(clipId,fallbackText,o,autoListen=true){const my=run;if(voice&&(Speech._listening||Speech._starting||Speech._on))await Speech.pauseListening();if(my!==run||!active||paused)return;await Speech.playClipOrSpeak(clipId,fallbackText,o);if(autoListen&&voice&&active&&!paused&&!greetingPhase&&my===run)Speech.listen()}
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 
 // Local-time greeting: morning <12, afternoon <17, evening otherwise. Falls back to greetHi / en.
@@ -903,38 +1108,44 @@ function routineGreeting(r,nm){const RS=SL(r.lang||L),EN=I18N.en,n=nm?', '+nm:''
 
 let greetingPhase=false,runFrom='home'; // greetingPhase = Screen 1 before step 1; runFrom = screen that opened the routine
 function exitRunBack(){_lastNegAt=0;finished=false;finishUI(false);setPausedUI(false);active=false;paused=false;greetingPhase=false;run++;clr();Speech.stopSpeaking();Speech.pauseListening();releaseWake();scrubSendButtons();
+ if(SINGLE_RID)return showSingleLanding(SINGLE_ROUTINE,true);
  if(runFrom==='ob'&&wiz&&wiz.page){show('ob');renderOb();return}
  if(isChildMode()||runFrom==='childHome'){childHome();return}
  home()}
-async function showGreeting(autoAdv){clr();greetingPhase=true;i=0;paused=false;finished=false;finishUI(false);setPausedUI(false);run++;$('status').textContent='';$('bar').style.width='0%';
- const nm=spokenKidName(R.kid||activeKid());
+async function showGreeting(autoAdv){clr();Speech.stopSpeaking();greetingPhase=true;i=0;paused=false;finished=false;finishUI(false);setPausedUI(false);run++;$('status').textContent='';$('bar').style.width='0%';
+ const kidId=R.kid||activeKid();
+ const nm=spokenKidName(kidId);
  const greet=routineGreeting(R,nm)||(RS.greetHi||I18N.en.greetHi||'Hi!').replace(/\{n\}/g,nm?', '+nm:'');
- setStepText(greet,false);resetStepTimer();
- const my=run,go=()=>{if(active&&!paused&&run===my&&i===0&&greetingPhase){greetingPhase=false;step(RS.first)}};
+ const gClip=isFamilyVoiceEnabled()?('greet:'+kidId):'';
+ const hasGreetClip=!!(gClip&&window.VoiceClips&&(window.VoiceClips.hasCached(gClip)||await window.VoiceClips.has(gClip)));
+ setStepText(hasGreetClip?'Personalized greeting':greet,false);resetStepTimer();
+ const my=run,go=()=>{if(active&&!paused&&run===my&&i===0&&greetingPhase){greetingPhase=false;Speech.stopSpeaking();step(RS.first)}};
  if(autoAdv)later(Math.min(16000,6000+greet.length*90),go);
- try{await Speech.ready()}catch(e){}
+ if(!hasGreetClip){try{await Speech.ready()}catch(e){}}
  if(!(active&&run===my&&greetingPhase))return;
- const gClip='greet:'+(R.kid||activeKid());
- try{await sayClip(gClip,greet,null,false)}catch(e){}
- if(autoAdv&&active&&!paused&&run===my&&greetingPhase)later(350,go)}
-async function start(id,from){const r=allR()[id];if(!r)return home();
- // v1.3.4 (#1): if parent typed a city and immediately started a routine before debounce settled, resolve it now
+ try{if(hasGreetClip)await sayClip(gClip,greet,null,false);else await say(greet,null,false)}catch(e){}
+ if(autoAdv&&active&&!paused&&run===my&&greetingPhase)later(200,go)}
+async function start(id,from){const r=(SINGLE_ROUTINE&&SINGLE_ROUTINE.id===id)?SINGLE_ROUTINE:allR()[id];if(!r)return SINGLE_RID?showSingleLanding(SINGLE_ROUTINE,false):home();
  const cityInp=$('city');
  if(cityInp&&cityInp.value&&cityInp.value.trim()){
   const typed=cityInp.value.trim(),curC=setting('city',null);
-  if(!okCity(curC)||curC.name.toLowerCase()!==typed.toLowerCase()){try{clearTimeout(_cityDeb);await Promise.race([setCity(typed),new Promise(res=>setTimeout(res,2500))])}catch(e){}}
+  if(!okCity(curC)||(curC.name.toLowerCase()!==typed.toLowerCase()&&(curC.label||'').toLowerCase()!==typed.toLowerCase())){try{clearTimeout(_cityDeb);await Promise.race([setCity(typed),new Promise(res=>setTimeout(res,2500))])}catch(e){}}
  }
- runFrom=from||(!$('ob').hidden?'ob':!$('childHome').hidden?'childHome':'home');
+ runFrom=from||(SINGLE_RID?'single':(!$('ob').hidden?'ob':!$('childHome').hidden?'childHome':'home'));
  R=r;RS=SL(r.lang||L);Speech.lang=RS.tts;voice=setting('mode','touch')==='voice';
  document.documentElement.dir=RS.rtl?'rtl':'ltr';Speech.unlock();if(typeof Chime!=='undefined')Chime.unlock();getWeather();show('run');$('rname').textContent=r.emoji+' '+r.name;$('status').textContent='';
  ['done','back','repeat','pause','stop'].forEach(k=>document.querySelectorAll(`#run [data-t=${k}]`).forEach(e=>e.textContent=RS[k]));
  if(voice){const ok=await Speech.micAvailable();if(!ok){voice=false;$('status').textContent=RS.micNo}}
  const d=new Date().getDay();Speech.onHeard=heard;
- // Drop empty/day-filtered steps so index 0 is always a real cue
- steps=(r.steps||[]).filter(x=>!(x&&x.days&&x.days.length&&!x.days.includes(d))&&!(x&&x.weather&&!setting('weather',true)))
+ steps=(r.steps||[]).filter(x=>!(x&&x.days&&x.days.length&&!x.days.includes(d)))
   .map(x=>typeof x==='string'?{text:x}:x).filter(x=>x&&(x.weather||String(x.text||'').trim()));
  steps=prepShower(steps);shPos=null;adaptRK='u:'+String(r.kid||activeKid()||'')+'|r:'+String(r.id);if(typeof Adapt!=='undefined'){Adapt.abandon();Adapt.resume()}
- if(!steps.length){$('step').textContent='…';active=false;return home()}
+ if(!steps.length){$('step').textContent='…';active=false;return SINGLE_RID?showSingleLanding(SINGLE_ROUTINE,false):home()}
+ if(window.VoiceClips&&isFamilyVoiceEnabled()){
+  const kidId=r.kid||activeKid();
+  const ids=['greet:'+kidId,'finish:'+kidId,...praiseSlotIds(kidId),...steps.map(x=>x&&x.clipId).filter(Boolean)];
+  try{await Promise.race([window.VoiceClips.preload(ids),new Promise(res=>setTimeout(res,400))])}catch(e){}
+ }
  active=true;keepAwake();await showGreeting(true)}
 // "Out the door by": gentle pace cues. Behind = less than ~1.5 min per remaining step (or past the time).
 function pace(){if(!R.doneBy)return '';const [h,m]=R.doneBy.split(':').map(Number),d=new Date();d.setHours(h,m,0,0);const left=Math.round((d-Date.now())/6e4),rem=steps.length-i;
@@ -1006,8 +1217,8 @@ function checkMs(){const base=(+setting('checkin',120))*1000;if(!base||typeof Ad
 const Chime={a:null,urls:{},last:'',
  // Tiny generated WAVs (no downloads). Volume is baked into the samples because iPhone ignores <audio>.volume.
  SOUNDS:{
-  // v1.3.4 (#7): very soft, warm low-mid listening cue (~440-523 Hz, 120ms) played once right after a spoken prompt
-  listen:[0.12,t=>(Math.sin(2*Math.PI*440*t)*Math.exp(-t*18)+0.55*Math.sin(2*Math.PI*523.25*t)*Math.exp(-Math.max(0,t-0.035)*22))*(t<0.01?t/0.01:1)*Math.max(0,1-t/0.12)],
+  // v1.3.5 (#2/#3): warm, consistent dual-tone listening cue (440→554 Hz, 140ms) with smooth cosine fade-in/fade-out
+  listen:[0.14,t=>{const fi=t<0.012?0.5*(1-Math.cos(Math.PI*t/0.012)):1;const fo=t>0.115?0.5*(1+Math.cos(Math.PI*(t-0.115)/0.025)):1;return (Math.sin(2*Math.PI*440*t)*Math.exp(-t*12)+0.65*Math.sin(2*Math.PI*554.37*t)*Math.exp(-Math.max(0,t-0.03)*16))*fi*fo}],
   soft:[1.1,t=>Chime.notes(t,[880,1175])],
   strong:[1.4,t=>Chime.notes(t,[784,988,1319])],
   bell:[1.6,t=>[1,2.76,5.4].reduce((x,m,j)=>x+Math.sin(2*Math.PI*660*m*t)*Math.exp(-t*(2+j*2))/(j+1),0)],
@@ -1016,23 +1227,25 @@ const Chime={a:null,urls:{},last:'',
   ding:[1.0,t=>[0,0.18,0.36].reduce((x,s0)=>x+(t>=s0?Math.sin(2*Math.PI*1568*(t-s0))*Math.exp(-(t-s0)*7):0),0)],
   boing:[0.9,t=>Math.sin(2*Math.PI*(300+120*Math.sin(t*28))*t)*Math.exp(-t*3)]},
  notes(t,f){return f.reduce((x,hz,j)=>{const s0=j*0.28;if(t<s0)return x;const d=t-s0;return x+Math.sin(2*Math.PI*hz*d)*Math.exp(-d*4)*(d<0.01?d/0.01:1)},0)},
- wav(kind,vol){const [len,fn]=this.SOUNDS[kind],sr=22050,n=Math.floor(sr*len),b=new ArrayBuffer(44+n*2),v=new DataView(b);
+ wav(kind,vol){const [len,fn]=this.SOUNDS[kind],sr=44100,n=Math.floor(sr*len),b=new ArrayBuffer(44+n*2),v=new DataView(b);
   const w=(o,t)=>{for(let k=0;k<t.length;k++)v.setUint8(o+k,t.charCodeAt(k))};
   w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
   v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
-  for(let k=0;k<n;k++)v.setInt16(44+k*2,Math.max(-1,Math.min(1,fn(k/sr)*0.45*vol))*32767,true);
+  const fadeN=Math.min(Math.floor(sr*0.015),Math.floor(n/4));
+  for(let k=0;k<n;k++){
+   const env=k<fadeN?(k/fadeN):(k>n-fadeN?(n-k)/fadeN:1);
+   v.setInt16(44+k*2,Math.max(-1,Math.min(1,fn(k/sr)*0.45*vol*env))*32767,true);
+  }
   return URL.createObjectURL(new Blob([b],{type:'audio/wav'}))},
  url(kind,vol){const q=Math.round(Math.max(.2,Math.min(1,vol))*20)/20,key=kind+'@'+q;return this.urls[key]||(this.urls[key]=this.wav(kind,q))},
  el(){if(!this.a){this.a=new Audio();this.a.preload='auto'}return this.a},
- // One <audio> element, unlocked on the Start tap, then re-used for every sound (follows the media volume like the voice)
- unlock(){try{const a=this.el();a.src=this.url('soft',.2);a.muted=true;const p=a.play();p&&p.then(()=>{a.pause();a.currentTime=0;a.muted=false}).catch(()=>{a.muted=false})}catch(e){}},
- play(kind,vol){try{const a=this.el();a.muted=false;a.src=this.url(kind,vol==null?1:vol);const p=a.play();p&&p.catch(()=>{})}catch(e){}},
- playListenCue(){return new Promise(res=>{try{this.play('listen',.35)}catch(e){}setTimeout(res,130)})},
- stop(){try{if(this.a)this.a.pause()}catch(e){}},
- // Nag mode: a different sound than last time, at a random volume (35–100%)
+ unlock(){if(!NATIVE)return;try{const a=this.el();a.src=this.url('listen',.2);a.muted=true;const p=a.play();p&&p.then(()=>{a.pause();a.currentTime=0;a.muted=false}).catch(()=>{a.muted=false})}catch(e){}},
+ play(kind,vol){try{const a=this.el();a.pause();a.currentTime=0;a.muted=false;a.src=this.url(kind,vol==null?1:vol);const p=a.play();p&&p.catch(()=>{})}catch(e){}},
+ playListenCue(){try{this.play('listen',.7)}catch(e){}},
+ stop(){try{if(this.a){this.a.pause();this.a.currentTime=0}}catch(e){}},
  random(){const ks=['soft','strong','bell','whistle','drum','ding','boing'].filter(k=>k!==this.last);const k=ks[Math.floor(Math.random()*ks.length)];this.last=k;
   this.play(k,.35+Math.random()*.65);return k}};
-Speech.onBeforeFirstListen=()=>Chime.playListenCue();
+Speech.onListenReady=()=>Chime.playListenCue();
 const nagLang=()=>String((RS&&RS.tts)||'en').slice(0,2).toLowerCase();
 const NS=k=>(RS&&RS[k]!=null)?RS[k]:(typeof I18N!=='undefined'&&I18N.en[k]!=null?I18N.en[k]:null);
 function nagWho(){try{return String(spokenKidName((R&&R.kid)||activeKid())||'').trim()}catch(e){return''}}
@@ -1080,19 +1293,20 @@ function startNag(me,r,delayFirst){clearTimeout(check);stepTimer.idx=me;stepTime
   nudge(nagFill(V[j],x),'nag');
   later(gap(),over)};
  if(delayFirst)later(gap(),over);else over()}
-async function step(intro,isResume,opts){clr();run++;_lastNegAt=0;greetingPhase=false;if(i>=steps.length)return finish();
+async function step(intro,isResume,opts){clr();Speech.stopSpeaking();run++;_lastNegAt=0;greetingPhase=false;if(i>=steps.length)return finish();
  const x=steps[i],me=i,r=run;opts=opts||{};
  if(!isResume||stepTimer.idx!==me){const wMs=(typeof x==='object'&&+x.wait>0)?(+x.wait)*1000:0;stepTimer={idx:me,totalMs:wMs,startedAt:0,remainingMs:wMs,nagActive:false}}
  if(x&&x.weather&&okCity(setting('city',null))){
   if(typeof navigator!=='undefined'&&navigator.onLine===false){WX=null;TEMP_C=null}
-  else if(!WX){try{await Promise.race([getWeather(true),new Promise(res=>setTimeout(res,5000))])}catch(e){}if(i!==me||r!==run||!active||paused)return}
+  else if(!WX){try{await Promise.race([getWeather(true),new Promise(res=>setTimeout(res,5500))])}catch(e){}if(i!==me||r!==run||!active||paused)return}
  }
  const txt=T(x)||'…',ad=typeof x==='object'&&x.auto===true&&!nagOn(x);setStepText(txt,false);$('status').textContent='';bar();doneUI(x);renderTimerRing();adaptStart(x);
  if(x._sh)return runShower(me,r,intro);
  const stepText=ad?txt:stepPrompt(txt);
- const hasPraiseClip=!!(opts.praiseClipId&&window.VoiceClips&&await window.VoiceClips.has(opts.praiseClipId));
+ const fvOn=isFamilyVoiceEnabled();
+ const hasPraiseClip=!!(fvOn&&opts.praiseClipId&&window.VoiceClips&&(window.VoiceClips.hasCached(opts.praiseClipId)||await window.VoiceClips.has(opts.praiseClipId)));
  if(i!==me||r!==run||!active||paused)return;
- const hasStepClip=!!(x&&x.clipId&&window.VoiceClips&&await window.VoiceClips.has(x.clipId));
+ const hasStepClip=!!(fvOn&&x&&x.clipId&&window.VoiceClips&&(window.VoiceClips.hasCached(x.clipId)||await window.VoiceClips.has(x.clipId)));
  if(i!==me||r!==run||!active||paused)return;
  if(hasPraiseClip){
   await sayClip(opts.praiseClipId,'',null,false);
@@ -1126,16 +1340,15 @@ function stepPrompt(s){s=String(s||'').trim().replace(/[\s.!?。！？।…]+$/
  if(!tpl)return s+'. '+(voice?RS.sayDone:RS.pressDone);
  return tpl.split('{s}').join(s).split('{b}').join(RS.done||'Done')}
 function arm(){clearTimeout(check);const ms=checkMs();if(!ms)return;check=setTimeout(()=>{if(active&&!paused&&i<steps.length){nudge(RS.still.replace('{s}',T(steps[i]))+' '+(voice?RS.sayDone:RS.pressDone));arm()}},ms)}
-function next(){if(!active||paused)return;clr();resetStepTimer();
- // During greeting, Done means "start step 1" — do not increment past it (was skipping first step)
+async function next(){if(!active||paused)return;clr();Speech.stopSpeaking();resetStepTimer();
  if(greetingPhase){greetingPhase=false;i=0;return step(RS.first)}
  i++;if(i>=steps.length)return finish();
  const pm=setting('praise','every'),give=pm==='every'||(pm==='some'&&i%3===0);const p=give?pick(R.calm?RS.calm:RS.praise):'';
  const tail=((i===steps.length-1&&pm!=='end'?RS.last:'')+pace()).trim();
- const pClip=give?('praise:'+(R.kid||activeKid())):'';
+ const pClip=(give&&isFamilyVoiceEnabled())?(await pickPraiseClipId(R.kid||activeKid())):'';
  step((p+(tail?' '+tail:'')).trim(),false,{praiseClipId:pClip,tail})}
-async function finish(){clr();resetStepTimer();$('bar').style.width='100%';setStepText(R.calm?'🌙':'🎉',true);active=false;finished=true;haptic('success');recordCompletion(R,steps.length);finishUI(true);await Speech.pauseListening();await Speech.speak(R.calm?RS.night:RS.finish);releaseWake()}
-async function stop(){_lastNegAt=0;if(typeof Adapt!=='undefined')Adapt.abandon();active=false;run++;clr();resetStepTimer();await Speech.pauseListening();Speech.stopSpeaking();await Speech.speak(RS.stopped);releaseWake();scrubSendButtons();home()}
+async function finish(){clr();Speech.stopSpeaking();resetStepTimer();$('bar').style.width='100%';setStepText(R.calm?'🌙':'🎉',true);active=false;finished=true;haptic('success');recordCompletion(R,steps.length);finishUI(true);await Speech.pauseListening();const fClip=isFamilyVoiceEnabled()?('finish:'+(R.kid||activeKid())):'';await Speech.playClipOrSpeak(fClip,R.calm?RS.night:RS.finish,{noCue:true});releaseWake()}
+async function stop(){_lastNegAt=0;if(typeof Adapt!=='undefined')Adapt.abandon();active=false;run++;clr();resetStepTimer();await Speech.pauseListening();Speech.stopSpeaking();await Speech.speak(RS.stopped,{noCue:true});releaseWake();scrubSendButtons();if(SINGLE_RID)return showSingleLanding(SINGLE_ROUTINE,true);home()}
 // v1.2.15: "I am not done" must never count as done. A "not / not yet" word anywhere wins; otherwise a done phrase must be heard.
 function normHeard(x){return ' '+String(x||'').toLowerCase().replace(/[’‘´]/g,"'").replace(/[.,!?¿¡;:"“”«»„。！？、，]/g,' ').replace(/\s+/g,' ').trim()+' '}
 function hasPhrase(x,p,inword){p=String(p||'').toLowerCase().replace(/[’‘´]/g,"'").trim();if(!p)return false;
@@ -1222,7 +1435,7 @@ function askYesNo(q,yes,no,danger){return new Promise(res=>{let m=$('askBox');if
  m.querySelector('.askQ').textContent=q;m.querySelector('.askYes').textContent=yes;m.querySelector('.askNo').textContent=no;
  document.body.appendChild(m);const done=v=>{m.remove();res(v)};m.querySelector('.askYes').onclick=()=>done(true);m.querySelector('.askNo').onclick=()=>done(false);
  try{m.querySelector('.askNo').focus()}catch(e){}})}
-function leaveRun(){finished=false;finishUI(false);active=false;run++;clr();resetStepTimer();Speech.stopSpeaking();Speech.pauseListening();releaseWake();scrubSendButtons();home()}
+function leaveRun(){finished=false;finishUI(false);active=false;run++;clr();resetStepTimer();Speech.stopSpeaking();Speech.pauseListening();releaseWake();scrubSendButtons();if(SINGLE_RID)return showSingleLanding(SINGLE_ROUTINE,true);home()}
 let asking=false;
 async function askStop(){if(finished)return leaveRun();if(!active)return stop();if(asking)return;asking=true;
  const wasPaused=paused;if(!wasPaused){paused=true;pauseStepTimer();clr();Speech.stopSpeaking();if(typeof Adapt!=='undefined')Adapt.pause()}
@@ -1298,7 +1511,14 @@ function editCancel(){EDR=null;EDR0='';home()}
 async function editBack(){if(editDirty()&&!(await askYesNo(t('discardQ'),t('yesB'),t('noB'))))return;editCancel()}
 $('erCancel').onclick=()=>editCancel();
 document.querySelectorAll('.erBack').forEach(b=>b.onclick=e=>{e.preventDefault();editBack()});
-$('erSave').onclick=()=>{collectSteps($('erSteps'),EDR);EDR.name=capFirst($('erName').value.trim())||EDR.name;EDR.doneBy=$('erDoneBy').value;const sc=readSchedEditor();if(sc)EDR.sched=sc;const R=allR();R[EDR.id]=EDR;saveR(R);syncAllSchedules(!!(sc&&sc.on));showHSAfterSave(allR()[EDR.id])};
+if($('erName'))$('erName').oninput=()=>{$('erName').classList.remove('inputErr');if($('erNameErr')){$('erNameErr').hidden=true;$('erNameErr').textContent=''}};
+$('erSave').onclick=()=>{collectSteps($('erSteps'),EDR);const nm=capFirst($('erName').value.trim())||EDR.name;
+ if(isDuplicateRoutineName(nm,EDR.kid||activeKid(),EDR.id)){
+  $('erName').classList.add('inputErr');$('erName').focus();
+  if($('erNameErr')){$('erNameErr').textContent=DUP_ROUTINE_MSG;$('erNameErr').hidden=false}
+  toast(DUP_ROUTINE_MSG);return;
+ }
+ EDR.name=nm;EDR.doneBy=$('erDoneBy').value;const sc=readSchedEditor();if(sc)EDR.sched=sc;const R=allR();R[EDR.id]=EDR;saveR(R);syncAllSchedules(!!(sc&&sc.on));showHSAfterSave(allR()[EDR.id])};
 $('erHS').onclick=()=>$('erSave').onclick();
 $('erDel').onclick=()=>deleteRoutine(EDR);
 // ---------- self-update (critical for iOS home-screen / standalone) ----------
