@@ -4,7 +4,7 @@
 <meta name="description" content="DigiMaa: step-by-step spoken routines with praise after every step. By DigiMaa, LLC.">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="DigiMaa" id="appTitle"><meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#4f46e5"><link rel="manifest" href="manifest.webmanifest" id="manifest"><link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-192.png" id="touchIcon">
-<link rel="stylesheet" href="style.css?v=1.3.6"></head><body>
+<link rel="stylesheet" href="style.css?v=1.3.7"></head><body>
 <header><b data-t="title" id="appLogo">DigiMaa</b><span id="trialTag" class="small"></span></header>
 <main>
 <section id="ob" hidden><div class="prog"><span id="obProg"></span></div><div class="dots" id="obDots"></div><div id="obBody"></div>
@@ -33,7 +33,32 @@
   <div class="cardSecHead"><b>💬 Caregiver Check-In (optional)</b></div>
   <p class="muted small cardSub" id="cgHelp">Shows a one-tap button at the end of a routine to text or email the caregiver that the routine is done.</p>
   <label><span>Caregiver name</span><input id="cgName" autocomplete="off" autocapitalize="words" placeholder="e.g. Sarah or Mom"><span id="cgNameErr" class="fieldErr" hidden></span></label>
-  <label><span>Phone number or email</span><input id="cgContact" autocomplete="off" spellcheck="false" placeholder="e.g. 555-123-4567 or name@example.com"><span id="cgContactErr" class="fieldErr" hidden></span></label>
+  <div class="cgField">
+   <span class="cgLabel">Phone number</span>
+   <div class="cgPhoneRow">
+    <select id="cgCountryCode" aria-label="Country code">
+     <option value="+1">🇺🇸 +1</option>
+     <option value="+91">🇮🇳 +91</option>
+     <option value="+44">🇬🇧 +44</option>
+     <option value="+61">🇦🇺 +61</option>
+     <option value="+49">🇩🇪 +49</option>
+     <option value="+33">🇫🇷 +33</option>
+     <option value="+81">🇯🇵 +81</option>
+     <option value="+86">🇨🇳 +86</option>
+     <option value="+52">🇲🇽 +52</option>
+     <option value="+971">🇦🇪 +971</option>
+     <option value="+65">🇸🇬 +65</option>
+     <option value="+34">🇪🇸 +34</option>
+     <option value="+39">🇮🇹 +39</option>
+     <option value="+55">🇧🇷 +55</option>
+     <option value="+82">🇰🇷 +82</option>
+     <option value="+27">🇿🇦 +27</option>
+    </select>
+    <input id="cgPhone" type="tel" inputmode="tel" autocomplete="off" spellcheck="false" placeholder="e.g. 555-123-4567" aria-label="Caregiver phone number">
+   </div>
+   <span id="cgPhoneErr" class="fieldErr" hidden></span>
+  </div>
+  <label><span>Email address</span><input id="cgEmail" type="email" inputmode="email" autocomplete="off" spellcheck="false" placeholder="e.g. name@example.com"><span id="cgEmailErr" class="fieldErr" hidden></span></label>
   <p class="muted small cardSub">Saved only on this device. No account or cloud tracking.</p>
  </div>
  <div class="subbox"><b data-t="subSec"></b><div id="subLine" class="muted"></div><a id="manageSub" target="_blank" rel="noopener" data-t="manage"></a></div>
@@ -59,6 +84,7 @@
  <button id="doneBtn" class="big" data-t="done"></button>
  <button id="skipShowerBtn" class="big skipShowerBtn" type="button" hidden>🚿 Skip shower</button>
  <a id="caregiverCheckinBtn" class="big checkinBtn" hidden></a>
+ <a id="caregiverEmailBtn" class="big checkinBtn checkinEmailBtn" hidden></a>
  <button id="homeBtn" class="big homeBtn" hidden>🏠 Home</button>
  <div class="row3"><button data-c="back" data-t="back"></button><button data-c="repeat" data-t="repeat"></button><button data-c="pause" id="pauseBtn" data-t="pause"></button><button data-c="stop" data-t="stop"></button></div>
 </section>
@@ -79,7 +105,7 @@
  <h2 data-t="subTitle"></h2><p data-t="subBody"></p>
  <button class="big" id="buyM" data-t="monthly"></button><button class="big" id="buyY" data-t="yearly"></button>
  <button id="trial" data-t="trial" hidden></button><button id="restore" data-t="restore"></button>
- <p class="muted small"><span id="payFine">Subscriptions renew automatically until cancelled in your App Store / Google Play account settings. Payment is charged to your store account at confirmation.</span> <a href="../privacy.html">Privacy</a> · <a href="../terms.html">Terms</a></p>
+ <p class="muted small"><span id="payFine">Subscriptions renew automatically until cancelled in your App Store / Google Play account settings. Payment is charged to your store account at confirmation.</span> <a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></p>
  <p class="links"><a href="#" class="toHome" data-t="later"></a></p>
 </section>
 <section id="bring" hidden>
@@ -89,12 +115,12 @@
  <p class="muted small" data-t="bringHelp"></p>
 </section>
 <section id="about" hidden>
- <h2>DigiMaa</h2><p>Version <span id="aboutVer">1.3.6</span></p><p>Published by <b>DigiMaa, LLC</b>.</p>
+ <h2>DigiMaa</h2><p>Version <span id="aboutVer">1.3.7</span></p><p>Published by <b>DigiMaa, LLC</b>.</p>
  <p>© 2026 DigiMaa, LLC. All rights reserved.</p>
- <p><a href="../privacy.html" data-t="privacy"></a> · <a href="../terms.html" data-t="terms"></a></p>
+ <p><a href="privacy.html" data-t="privacy"></a> · <a href="terms.html" data-t="terms"></a></p>
  <p class="links"><a href="#" class="toHome">←</a></p>
 </section>
 </main><div id="sheet" class="sheet" hidden><div class="sheetIn" id="sheetIn"></div></div>
-<footer>© 2026 DigiMaa, LLC · <span id="appVerLabel">v1.3.6</span></footer>
-<script src="i18n.js?v=1.3.6"></script><script src="i18n-ob.js?v=1.3.6"></script><script src="i18n-sub.js?v=1.3.6"></script><script src="i18n-ux.js?v=1.3.6"></script><script src="i18n-ux2.js?v=1.3.6"></script><script src="i18n-hs.js?v=1.3.6"></script><script src="i18n-nag.js?v=1.3.6"></script><script src="i18n-wx.js?v=1.3.6"></script><script src="i18n-v15.js?v=1.3.6"></script><script src="i18n-v16.js?v=1.3.6"></script><script src="subscription.js?v=1.3.6"></script><script src="voice-clips.js?v=1.3.6"></script><script src="speech.js?v=1.3.6"></script><script src="adapt.js?v=1.3.6"></script><script src="app.js?v=1.3.6"></script>
+<footer>© 2026 DigiMaa, LLC · <span id="appVerLabel">v1.3.7</span></footer>
+<script src="i18n.js?v=1.3.7"></script><script src="i18n-ob.js?v=1.3.7"></script><script src="i18n-sub.js?v=1.3.7"></script><script src="i18n-ux.js?v=1.3.7"></script><script src="i18n-ux2.js?v=1.3.7"></script><script src="i18n-hs.js?v=1.3.7"></script><script src="i18n-nag.js?v=1.3.7"></script><script src="i18n-wx.js?v=1.3.7"></script><script src="i18n-v15.js?v=1.3.7"></script><script src="i18n-v16.js?v=1.3.7"></script><script src="subscription.js?v=1.3.7"></script><script src="voice-clips.js?v=1.3.7"></script><script src="speech.js?v=1.3.7"></script><script src="adapt.js?v=1.3.7"></script><script src="app.js?v=1.3.7"></script>
 </body></html>

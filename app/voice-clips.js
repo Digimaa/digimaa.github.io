@@ -49,7 +49,78 @@
   }catch(e){return null}
  }
 
+
+ // v1.3.7 (#13): Automatic leading & trailing silence trimming for Family Voice recordings.
+ // Scans RMS in 10ms frames from both ends, keeps ~50ms lead-in + ~80ms tail with 10ms fade-in/out, encodes mono WAV.
+ function trimSilencePcm(samples,sampleRate,opts){
+  opts=opts||{};
+  if(!samples||!samples.length||!sampleRate)return null;
+  const threshold=opts.threshold!=null?opts.threshold:0.018;
+  const frameLen=Math.max(1,Math.floor(sampleRate*0.01)); // 10ms frames
+  const nFrames=Math.floor(samples.length/frameLen);
+  if(nFrames<2)return null;
+  let firstActive=-1,lastActive=-1;
+  for(let f=0;f<nFrames;f++){
+   let sumSq=0;const start=f*frameLen,end=Math.min(samples.length,start+frameLen);
+   for(let j=start;j<end;j++){const v=samples[j];sumSq+=v*v}
+   const rms=Math.sqrt(sumSq/(end-start));
+   if(rms>=threshold){if(firstActive===-1)firstActive=f;lastActive=f}
+  }
+  if(firstActive===-1)return null; // completely silent -> keep original
+  const leadPad=Math.floor(sampleRate*(opts.leadMs!=null?opts.leadMs:50)/1000);
+  const tailPad=Math.floor(sampleRate*(opts.tailMs!=null?opts.tailMs:80)/1000);
+  const startIdx=Math.max(0,firstActive*frameLen-leadPad);
+  const endIdx=Math.min(samples.length,(lastActive+1)*frameLen+tailPad);
+  const outLen=endIdx-startIdx;
+  if(outLen<Math.floor(sampleRate*0.12))return null; // too short after trim -> keep original
+  const out=new Float32Array(outLen);
+  const fadeN=Math.min(Math.floor(sampleRate*0.01),Math.floor(outLen/4));
+  for(let k=0;k<outLen;k++){
+   let env=1;
+   if(k<fadeN)env=k/fadeN;
+   else if(k>outLen-fadeN)env=(outLen-k)/fadeN;
+   out[k]=Math.max(-1,Math.min(1,samples[startIdx+k]*env));
+  }
+  return {samples:out,sampleRate,durationMs:Math.max(100,Math.round(outLen*1000/sampleRate)),trimmedStartMs:Math.round(startIdx*1000/sampleRate),trimmedEndMs:Math.round((samples.length-endIdx)*1000/sampleRate)};
+ }
+ function encodeMonoWav(samples,sampleRate){
+  const n=samples.length,buf=new ArrayBuffer(44+n*2),v=new DataView(buf);
+  const ws=(o,s)=>{for(let j=0;j<s.length;j++)v.setUint8(o+j,s.charCodeAt(j))};
+  ws(0,'RIFF');v.setUint32(4,36+n*2,true);ws(8,'WAVE');ws(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sampleRate,true);v.setUint32(28,sampleRate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);ws(36,'data');v.setUint32(40,n*2,true);
+  for(let k=0;k<n;k++){const s=Math.max(-1,Math.min(1,samples[k]));v.setInt16(44+k*2,s<0?s*0x8000:s*0x7FFF,true)}
+  return new Blob([buf],{type:'audio/wav'});
+ }
+ async function trimSilenceBlob(blob,fallbackDurationMs){
+  if(!blob||typeof blob.arrayBuffer!=='function')return {blob,durationMs:fallbackDurationMs,trimmed:false};
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC)return {blob,durationMs:fallbackDurationMs,trimmed:false};
+  let ctx=null;
+  try{
+   const ab=await blob.arrayBuffer();
+   ctx=new AC();
+   const audioBuf=await ctx.decodeAudioData(ab.slice(0));
+   const nCh=audioBuf.numberOfChannels,len=audioBuf.length,sr=audioBuf.sampleRate;
+   const mono=new Float32Array(len);
+   if(nCh===1){mono.set(audioBuf.getChannelData(0))}
+   else{
+    for(let ch=0;ch<nCh;ch++){const d=audioBuf.getChannelData(ch);for(let k=0;k<len;k++)mono[k]+=d[k]/nCh}
+   }
+   const res=trimSilencePcm(mono,sr);
+   if(!res)return {blob,durationMs:fallbackDurationMs,trimmed:false};
+   const wav=encodeMonoWav(res.samples,sr);
+   return {blob:wav,durationMs:res.durationMs,trimmed:true,trimmedStartMs:res.trimmedStartMs,trimmedEndMs:res.trimmedEndMs};
+  }catch(e){
+   return {blob,durationMs:fallbackDurationMs,trimmed:false};
+  }finally{
+   if(ctx){try{await ctx.close()}catch(e){}}
+  }
+ }
+
  const VoiceClips={
+  trimSilencePcm,
+  encodeMonoWav,
+  trimSilenceBlob,
   supported(){
    return !!(window.indexedDB&&typeof MediaRecorder!=='undefined'&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
   },
@@ -224,12 +295,14 @@
      return await new Promise(res=>{
       mr.ondataavailable=e=>{if(e&&e.data&&e.data.size>0)chunks.push(e.data)};
       mr.onerror=()=>{cleanup();res({error:'failed'})};
-      mr.onstop=()=>{
+      mr.onstop=async()=>{
        const dur=startedAt?Math.max(100,Date.now()-startedAt):0;
        const type=mime||(chunks[0]&&chunks[0].type)||'audio/webm';
        cleanup();
        if(cancelled||!chunks.length)return res(null);
-       res({blob:new Blob(chunks,{type}),durationMs:dur});
+       const rawBlob=new Blob(chunks,{type});
+       const out=await trimSilenceBlob(rawBlob,dur);
+       res({blob:out.blob,durationMs:out.durationMs||dur,trimmed:!!out.trimmed});
       };
       startedAt=Date.now();
       if(typeof onTick==='function'){
@@ -245,12 +318,14 @@
         mr=new MediaRecorder(stream);
         mr.ondataavailable=ev=>{if(ev&&ev.data&&ev.data.size>0)chunks.push(ev.data)};
         mr.onerror=()=>{cleanup();res({error:'failed'})};
-        mr.onstop=()=>{
+        mr.onstop=async()=>{
          const dur=startedAt?Math.max(100,Date.now()-startedAt):0;
          const type=(chunks[0]&&chunks[0].type)||'audio/webm';
          cleanup();
          if(cancelled||!chunks.length)return res(null);
-         res({blob:new Blob(chunks,{type}),durationMs:dur});
+         const rawBlob=new Blob(chunks,{type});
+         const out=await trimSilenceBlob(rawBlob,dur);
+         res({blob:out.blob,durationMs:out.durationMs||dur,trimmed:!!out.trimmed});
         };
         mr.start();
        }catch(e2){cleanup();res({error:'failed'})}

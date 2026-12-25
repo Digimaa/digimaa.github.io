@@ -1,5 +1,5 @@
 // DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © DigiMaa, LLC
-const APP_VER='1.3.6';
+const APP_VER='1.3.7';
 // v1.2.17 (COSD-14): v1.0 is English-only. Set ENABLE_MULTI_LANG=true to bring back all 16 languages in v1.1.
 // All language packs, translations, TTS/voice maps stay in the i18n*.js files untouched.
 const ENABLE_MULTI_LANG=false;
@@ -11,13 +11,22 @@ function spokenKidName(id){const v=String(kidName(id)||'').trim();return isDefau
 function validatePersonName(raw){const v=String(raw||'').trim();if(!v)return{ok:true,value:''};if(!/^[\p{L}\p{M}\s'\u2019-]+$/u.test(v)||!/\p{L}/u.test(v))return{ok:false,error:'Please use only letters, spaces, hyphens, or apostrophes.'};return{ok:true,value:v.replace(/\s+/g,' ')}}
 function isDuplicateRoutineName(name,kidId,excludeId){const n=String(name||'').trim().toLowerCase();if(!n)return false;return Object.values(allR()).some(r=>r&&r.id!==excludeId&&r.kid===kidId&&String(r.name||'').trim().toLowerCase()===n)}
 const DUP_ROUTINE_MSG='A routine with this name already exists for this person. Please enter a different name.';
-function validateCaregiverName(raw){const v=String(raw||'').trim();if(!v)return{ok:true,value:''};if(v.length<2||!/^[\p{L}\p{M}\s'\u2019.-]+$/u.test(v)||!/\p{L}/u.test(v))return{ok:false,error:'Please enter a valid name using letters.'};return{ok:true,value:v.replace(/\s+/g,' ')}}
-function validateCaregiverContact(raw){const v=String(raw||'').trim();if(!v)return{ok:true,value:''};
+function validateCaregiverName(raw){const v=String(raw||'').trim();if(!v)return{ok:true,value:''};if(!/^[\p{L}\p{M}\s'\u2019-]+$/u.test(v)||!/\p{L}/u.test(v))return{ok:false,error:'Please use only letters, spaces, hyphens, or apostrophes.'};return{ok:true,value:v.replace(/\s+/g,' ')}}
+const CAREGIVER_CODES=['+1','+91','+44','+61','+49','+33','+81','+86','+52','+971','+65','+34','+39','+55','+82','+27'];
+function validateCaregiverPhone(raw,countryCode){const v=String(raw||'').trim();if(!v)return{ok:true,value:''};
+ const cc=CAREGIVER_CODES.includes(countryCode)?countryCode:'+1';
+ if(!/^[\d\s().-]+$/.test(v))return{ok:false,error:'Please enter a valid phone number.'};
+ const digits=v.replace(/\D/g,'');
+ if((cc==='+1'||cc==='+91')){
+  if(digits.length!==10)return{ok:false,error:'Please enter a 10-digit phone number for '+cc+'.'};
+ }else if(digits.length<7||digits.length>15){
+  return{ok:false,error:'Please enter a valid phone number (7–15 digits).'};
+ }
+ return{ok:true,value:v}}
+function validateCaregiverEmail(raw){const v=String(raw||'').trim();if(!v)return{ok:true,value:''};
  const isEmail=/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(v);
  if(isEmail)return{ok:true,value:v};
- const phoneChars=/^[\d\s()+-\.]+$/.test(v);const digits=v.replace(/\D/g,'');
- if(phoneChars&&digits.length>=7&&digits.length<=15)return{ok:true,value:v};
- return{ok:false,error:'Please enter a valid phone number or email address.'}}
+ return{ok:false,error:'Please enter a valid email address.'}}
 const isInAppBrowser=()=>!NATIVE&&/FBAN|FBAV|Instagram|WhatsApp|Line\/|MicroMessenger|wv\)/i.test(navigator.userAgent||'');
 const androidChromeIntent=url=>'intent://'+String(url||'').replace(/^https?:\/\//,'')+'#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url='+encodeURIComponent(url)+';end';
 let SINGLE_RID=null,SINGLE_ROUTINE=null;
@@ -109,8 +118,39 @@ async function syncAllSchedules(requestPerm){
 window._syncSchedules=syncAllSchedules;
 
 const allCaregivers=()=>LS.get('caregivers',{})||{};
-function getCaregiver(id){if(!id)return {name:'',contact:''};const c=allCaregivers()[id];return c?{name:String(c.name||''),contact:String(c.contact||'')}:{name:'',contact:''}}
-function saveCaregiver(id,cg){if(!id)return;const m=allCaregivers();const n=String((cg&&cg.name)||'').trim(),c=String((cg&&cg.contact)||'').trim();if(!n&&!c)delete m[id];else m[id]={name:n,contact:c};LS.set('caregivers',m)}
+function migrateLegacyContact(raw){
+ const v=String(raw||'').trim();
+ if(!v)return {countryCode:'+1',phone:'',email:''};
+ if(v.includes('@'))return {countryCode:'+1',phone:'',email:v};
+ let cc='+1',rest=v;
+ const sorted=[...CAREGIVER_CODES].sort((a,b)=>b.length-a.length);
+ for(const code of sorted){
+  if(v.startsWith(code)){cc=code;rest=v.slice(code.length).trim();break}
+ }
+ return {countryCode:cc,phone:rest,email:''};
+}
+function getCaregiver(id){
+ if(!id)return {name:'',countryCode:'+1',phone:'',email:''};
+ const c=allCaregivers()[id];
+ if(!c)return {name:'',countryCode:'+1',phone:'',email:''};
+ if(c.phone!==undefined||c.email!==undefined){
+  const cc=CAREGIVER_CODES.includes(c.countryCode)?c.countryCode:'+1';
+  return {name:String(c.name||''),countryCode:cc,phone:String(c.phone||''),email:String(c.email||'')};
+ }
+ const mig=migrateLegacyContact(c.contact||'');
+ return {name:String(c.name||''),countryCode:mig.countryCode,phone:mig.phone,email:mig.email};
+}
+function saveCaregiver(id,cg){
+ if(!id)return;
+ const m=allCaregivers();
+ const n=String((cg&&cg.name)||'').trim();
+ const cc=CAREGIVER_CODES.includes(cg&&cg.countryCode)?cg.countryCode:'+1';
+ const p=String((cg&&cg.phone)||'').trim();
+ const e=String((cg&&cg.email)||'').trim();
+ if(!n&&!p&&!e)delete m[id];
+ else m[id]={name:n,countryCode:cc,phone:p,email:e};
+ LS.set('caregivers',m);
+}
 const allHistory=()=>LS.get('history',{})||{};
 function recordCompletion(r,stepsCount){
  if(!r||!r.id)return;
@@ -139,18 +179,18 @@ function renderRecentCompletions(){
  card.hidden=false;
  ul.innerHTML=arr.map(x=>`<li class="recentItem"><span class="recentName">${esc(x.emoji||'⭐')} ${esc(x.routineName)}</span><span class="recentTime">${esc(fmtShortWhen(x.finishedAt))}</span></li>`).join('');
 }
-function buildCaregiverHref(cg,r){
- if(!cg||!cg.contact||!r)return '';
- const contact=cg.contact.trim();
+function buildCaregiverLinks(cg,r){
+ if(!cg||!r)return {sms:'',email:''};
  const person=spokenKidName(r.kid||activeKid());
  const cgName=(cg.name||'').trim()||'there';
  const tm=new Intl.DateTimeFormat(L,{hour:'numeric',minute:'2-digit'}).format(new Date());
  const msg=`Hi ${cgName}, ${person?person:'I'} finished ${r.name} at ${tm} with DigiMaa!`;
- if(contact.includes('@')){
-  return 'mailto:'+encodeURIComponent(contact)+'?subject='+encodeURIComponent('DigiMaa: '+r.name+' finished')+'&body='+encodeURIComponent(msg);
- }
- const phone=contact.replace(/[^\d+]/g,'');
- return 'sms:'+phone+'?body='+encodeURIComponent(msg);
+ const phoneDigits=String(cg.phone||'').replace(/\D/g,'');
+ const cc=CAREGIVER_CODES.includes(cg.countryCode)?cg.countryCode:'+1';
+ const sms=phoneDigits?('sms:'+cc+phoneDigits+'?body='+encodeURIComponent(msg)):'';
+ const em=String(cg.email||'').trim();
+ const email=em?('mailto:'+encodeURIComponent(em)+'?subject='+encodeURIComponent('DigiMaa: '+r.name+' finished')+'&body='+encodeURIComponent(msg)):'';
+ return {sms,email};
 }
 let _activeRec=null,_lastPraiseClip='';
 function isFamilyVoiceEnabled(){return LS.get('fvEnabled',true)!==false}
@@ -285,7 +325,7 @@ async function renderFamilyVoice(hasKids){
    }
    if(count<slots.length){
     const addB=document.createElement('button');addB.type='button';addB.className='fvAddBtn';
-    addB.textContent='＋ Add another encouragement ('+count+'/5)';
+    addB.textContent='＋ Add another encouragement ('+(count+1)+'/5)';
     addB.onclick=()=>drawPraise(count+1);
     pBox.appendChild(addB);
    }
@@ -294,27 +334,47 @@ async function renderFamilyVoice(hasKids){
  }
  renderVoiceControl($('fvFinishRow'),'finish:'+kidId,'Completion message');
 }
-function handleCaregiverInputs(commit){
- const nEl=$('cgName'),cEl=$('cgContact'),nErr=$('cgNameErr'),cErr=$('cgContactErr');
- if(!nEl||!cEl)return;
- const nr=validateCaregiverName(nEl.value),cr=validateCaregiverContact(cEl.value);
- nEl.classList.toggle('inputErr',!nr.ok);
- if(nErr){nErr.textContent=nr.ok?'':nr.error;nErr.hidden=nr.ok}
- cEl.classList.toggle('inputErr',!cr.ok);
- if(cErr){cErr.textContent=cr.ok?'':cr.error;cErr.hidden=cr.ok}
- if(nr.ok&&cr.ok){saveCaregiver(activeKid(),{name:nr.value,contact:cr.value})}
- else if(commit&&!nr.ok){toast(nr.error)}
- else if(commit&&!cr.ok){toast(cr.error)}
+function setFieldErr(el,errEl,showErr,msg){
+ if(el)el.classList.toggle('inputErr',!!showErr);
+ if(errEl){errEl.textContent=showErr?msg:'';errEl.hidden=!showErr}
+}
+function handleCaregiverInputs(field,showErrors){
+ const nEl=$('cgName'),ccEl=$('cgCountryCode'),pEl=$('cgPhone'),eEl=$('cgEmail');
+ const nErr=$('cgNameErr'),pErr=$('cgPhoneErr'),eErr=$('cgEmailErr');
+ if(!nEl||!pEl||!eEl)return;
+ const cc=(ccEl&&ccEl.value)||'+1';
+ const nr=validateCaregiverName(nEl.value);
+ const pr=validateCaregiverPhone(pEl.value,cc);
+ const er=validateCaregiverEmail(eEl.value);
+ // v1.3.7 (#9/#10): Never show premature errors while typing! On input, only clear existing error once valid; show inline error on blur/change, with zero duplicate toast.
+ if(!field||field==='name'){
+  if(nr.ok)setFieldErr(nEl,nErr,false,'');
+  else if(showErrors)setFieldErr(nEl,nErr,true,nr.error);
+ }
+ if(!field||field==='phone'){
+  if(pr.ok)setFieldErr(pEl,pErr,false,'');
+  else if(showErrors)setFieldErr(pEl,pErr,true,pr.error);
+ }
+ if(!field||field==='email'){
+  if(er.ok)setFieldErr(eEl,eErr,false,'');
+  else if(showErrors)setFieldErr(eEl,eErr,true,er.error);
+ }
+ if(nr.ok&&pr.ok&&er.ok){
+  saveCaregiver(activeKid(),{name:nr.value,countryCode:cc,phone:pr.value,email:er.value});
+ }
 }
 function renderCaregiverSettings(hasKids){
  const card=$('caregiverCard');if(!card)return;
- if(!hasKids){card.hidden=true;if($('cgName'))$('cgName').value='';if($('cgContact'))$('cgContact').value='';return}
+ if(!hasKids){card.hidden=true;if($('cgName'))$('cgName').value='';if($('cgPhone'))$('cgPhone').value='';if($('cgEmail'))$('cgEmail').value='';return}
  card.hidden=false;
  const kidId=activeKid(),cg=getCaregiver(kidId);
  if($('cgName')){$('cgName').value=cg.name;$('cgName').classList.remove('inputErr')}
- if($('cgContact')){$('cgContact').value=cg.contact;$('cgContact').classList.remove('inputErr')}
+ if($('cgCountryCode')){$('cgCountryCode').value=cg.countryCode||'+1'}
+ if($('cgPhone')){$('cgPhone').value=cg.phone;$('cgPhone').classList.remove('inputErr')}
+ if($('cgEmail')){$('cgEmail').value=cg.email;$('cgEmail').classList.remove('inputErr')}
  if($('cgNameErr')){$('cgNameErr').hidden=true;$('cgNameErr').textContent=''}
- if($('cgContactErr')){$('cgContactErr').hidden=true;$('cgContactErr').textContent=''}
+ if($('cgPhoneErr')){$('cgPhoneErr').hidden=true;$('cgPhoneErr').textContent=''}
+ if($('cgEmailErr')){$('cgEmailErr').hidden=true;$('cgEmailErr').textContent=''}
 }
 
 // ---------- child mode (device that received a Send-to-child link) ----------
@@ -360,6 +420,10 @@ function childHome(){migrateChildMode();applyLang();scrubSendButtons();paintVer(
     const allB=document.createElement('button');allB.type='button';allB.id='addAllHsBtn';allB.className='childHsAllBtn';
     allB.textContent='📲 Add all routines to home screen';
     allB.onclick=()=>triggerAddToHomeScreen(null,{all:true});wrap.appendChild(allB);box.appendChild(wrap)}
+  if(list.length&&!NATIVE&&isStandalone()){const wrap=document.createElement('div');wrap.className='childHsAllWrap';
+    const shB=document.createElement('button');shB.type='button';shB.id='standaloneShortcutsBtn';shB.className='childHsStandaloneBtn';
+    shB.textContent='📲 Add individual routine shortcuts in Chrome';
+    shB.onclick=()=>openHomeScreenModal(list[0],{all:false,standaloneGuide:true});wrap.appendChild(shB);box.appendChild(wrap)}
   if($('trialTag'))$('trialTag').textContent='';
   show('childHome')}
 // v1.3.5 (#8): dedicated landing page for an individually installed routine (Start / Restart, never dumps to all-routines)
@@ -453,8 +517,10 @@ function home(){if(isChildMode())return childHome();markParentDevice();syncHomeU
    ((!NATIVE&&!isStandalone())?`<button type="button" id="copyCodeHome">📋 ${esc(t('copyCode'))}</button><p class="muted small">${esc(t('hsCheckUrl'))}</p>`:'');
   $('sendChildBtn').onclick=()=>sendToChild();const cc=$('copyCodeHome');if(cc)cc.onclick=copyRoutineCode}
  else{const box=$('shareBox');if(box)box.remove()}}
-if($('cgName')){$('cgName').oninput=()=>handleCaregiverInputs(false);$('cgName').onchange=()=>handleCaregiverInputs(true)}
-if($('cgContact')){$('cgContact').oninput=()=>handleCaregiverInputs(false);$('cgContact').onchange=()=>handleCaregiverInputs(true)}
+if($('cgName')){$('cgName').oninput=()=>handleCaregiverInputs('name',false);$('cgName').onblur=()=>handleCaregiverInputs('name',true)}
+if($('cgCountryCode')){$('cgCountryCode').onchange=()=>{const hasVal=!!($('cgPhone')&&$('cgPhone').value.trim());handleCaregiverInputs('phone',hasVal)}}
+if($('cgPhone')){$('cgPhone').oninput=()=>handleCaregiverInputs('phone',false);$('cgPhone').onblur=()=>handleCaregiverInputs('phone',true)}
+if($('cgEmail')){$('cgEmail').oninput=()=>handleCaregiverInputs('email',false);$('cgEmail').onblur=()=>handleCaregiverInputs('email',true)}
 async function deleteRoutine(r){if(!r||!r.id)return;
  const q=`Delete '${r.name}' and all its steps?`;
  if(!(await askYesNo(q,t('del'),t('noB'),true)))return;
@@ -524,7 +590,9 @@ function renderKids(){const k=kids(),a=activeKid(),bar=$('kidBar'),hasR=Object.k
     TEMP_C=null;WX=null;clearTimeout(_cityDeb);_cityReq++;
     if($('city'))$('city').value='';
     if($('cgName'))$('cgName').value='';
-    if($('cgContact'))$('cgContact').value='';
+    if($('cgCountryCode'))$('cgCountryCode').value='+1';
+    if($('cgPhone'))$('cgPhone').value='';
+    if($('cgEmail'))$('cgEmail').value='';
     LS.set('setupDone',true); // v1.3.4 (#9): stay on Home after reopening when last profile is deleted
    }
    saveR(R);syncAllSchedules(false);home()}}
@@ -552,7 +620,7 @@ function paintObNext(){const b=$('obNext'),p=wiz&&wiz.page;if(!b||!p)return;b.hi
  b.textContent=p==='hs'?t('allSet')+' 🎉':isCreatePage(p)?t('makeR')+' ✨':t('next')}
 const EMO={morning:['🚽','🧼','🚿','🧖','👕','🧥','💇','🥣','🍽️','🎒','👟'],bedtime:['🚽','🧼','🪥','💧','👚','🛏️'],homework:['📚','🧹','📖','✏️','🧃','✅','🎒']};
 let wiz={},OB_R=null;
-function startWizard(later){wiz={pages:later?LATER:FIRST,type:null,items:[],device:setting('device',PLATFORM||(IOS_UA?'ios':/Android/i.test(navigator.userAgent)?'android':'ios'))};
+function startWizard(later){wiz={pages:later?LATER:FIRST,fromHome:!!later,type:null,items:[],device:setting('device',PLATFORM||(IOS_UA?'ios':/Android/i.test(navigator.userAgent)?'android':'ios'))};
  wiz.page=wiz.pages[0];OB_R=null;show('ob');renderOb()}
 function template(type){const s=S();const mk=(arr,em,on)=>arr.map((x,n)=>x.weather?{weather:true,emoji:'🧥',on}:Object.assign({emoji:em[n]||'⭐',on},typeof x==='string'?{text:x}:clone(x)));
  if(type==='custom'){const seen=new Set();return [...mk(s.morning,EMO.morning,false),...mk(s.bedtime,EMO.bedtime,false),...mk(s.hwSteps,EMO.homework,false)].filter(x=>{const k=x.weather?'w':x.text;return !seen.has(k)&&seen.add(k)})}
@@ -567,7 +635,8 @@ const dayNames=()=>[...Array(7)].map((_,d)=>new Intl.DateTimeFormat(L,{weekday:'
 const tag=x=>[x.wait?Math.round(x.wait/60)+' '+t('minutes')+(x.nag?' 🔔':''):'',x.days?x.days.map(d=>dayNames()[d]).join(' '):''].filter(Boolean).join(' · ');
 function renderOb(){const B=$('obBody'),p=wiz.page,s=S();applyLang();
  const idx=wiz.pages?wiz.pages.indexOf(p):0,n=wiz.pages?wiz.pages.length:1;$('obProg').textContent=wiz.single?'':t('progress',{a:idx+1,b:n});$('obDots').innerHTML=`<i style="width:${(idx+1)/n*100}%"></i>`;
- const navEl=document.querySelector('#ob .nav'),hideBack=!!(wiz.single||idx<=0);
+ const canReturnHome=!!(!wiz.single&&idx===0&&(wiz.fromHome||LS.get('setupDone',false)||Object.keys(allR()).length>0));
+ const navEl=document.querySelector('#ob .nav'),hideBack=!!(wiz.single||(idx<=0&&!canReturnHome));
  if(navEl)navEl.hidden=(p==='pick'&&hideBack);
  $('obBack').style.visibility=hideBack?'hidden':'visible';
  $('obBack').classList.toggle('pickBack',p==='pick'&&!hideBack);
@@ -618,7 +687,7 @@ function wireDrag(list){list.querySelectorAll('.h').forEach(h=>h.onpointerdown=e
   if(!tli||tli===li)return;const to=+tli.dataset.n;const it=wiz.items.splice(from,1)[0];wiz.items.splice(to,0,it);(to>from?tli.after(li):tli.before(li));[...list.children].forEach((c,i)=>c.dataset.n=i);from=to};
  const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);removeEventListener('pointercancel',up);li.classList.remove('drag');renderOb()};
  addEventListener('pointermove',mv,{passive:false});addEventListener('pointerup',up);addEventListener('pointercancel',up)})}
-$('obBack').onclick=()=>{const i=wiz.pages.indexOf(wiz.page);if(i>0){wiz.page=wiz.pages[i-1];renderOb()}};
+$('obBack').onclick=()=>{const i=wiz.pages.indexOf(wiz.page);if(i>0){wiz.page=wiz.pages[i-1];renderOb()}else if(!wiz.single&&(wiz.fromHome||LS.get('setupDone',false)||Object.keys(allR()).length>0)){wiz={};home()}};
 $('obNext').onclick=()=>{const p=wiz.page;
  if(p==='hs'){wiz={};return home()}
  if(p==='steps'){if(!wiz.items.some(x=>x.on))return;const keep=(wiz.draft&&wiz.draftType===wiz.type)?wiz.draft:null;wiz.draft=makeRoutine(wiz.type,wiz.items);wiz.draftType=wiz.type;if(keep){wiz.draft.id=keep.id;if(wiz.customName)wiz.draft.name=keep.name;if(wiz.customEmoji)wiz.draft.emoji=keep.emoji;if(wiz.customColor)wiz.draft.color=keep.color;wiz.draft.doneBy=keep.doneBy}}
@@ -627,7 +696,7 @@ $('obNext').onclick=()=>{const p=wiz.page;
   if(isDuplicateRoutineName(nm,activeKid(),wiz.draft.id)){
    if($('rnIn')){$('rnIn').classList.add('inputErr');$('rnIn').focus()}
    if($('rnInErr')){$('rnInErr').textContent=DUP_ROUTINE_MSG;$('rnInErr').hidden=false}
-   toast(DUP_ROUTINE_MSG);return;
+   return;
   }
   wiz.draft.name=nm;
  }
@@ -637,7 +706,7 @@ $('obNext').onclick=()=>{const p=wiz.page;
   if(isDuplicateRoutineName(nm,activeKid(),wiz.draft.id)){
    if($('rnIn')){$('rnIn').classList.add('inputErr');$('rnIn').focus()}
    if($('rnInErr')){$('rnInErr').textContent=DUP_ROUTINE_MSG;$('rnInErr').hidden=false}
-   toast(DUP_ROUTINE_MSG);return;
+   return;
   }
   LS.set('setupDone',true);ensureKidNamed(activeKid());wiz.draft.kid=activeKid();const R=allR();wiz.draft.name=nm;R[wiz.draft.id]=wiz.draft;saveR(R);OB_R=wiz.draft;syncHomeUrl(wiz.draft)
  }
@@ -820,16 +889,20 @@ function openHomeScreenModal(r,opts){opts=opts||{};const isAll=!!opts.all;_hsMod
   body=`<p>${esc(t('hsNativeA',{r:r.name}))}</p><button type="button" class="big" id="hsModalPin">📲 ${esc(t('pin'))}</button>`;
  }else if(PLATFORM==='ios'&&!isAll&&r){
   body=`<p>${esc(t('hsNativeI',{r:r.name}))}</p><code id="hsModalLnk">digimaa://run?r=${r.id}</code><button type="button" id="hsModalCp">${esc(t('copyLink'))}</button>`;
- }else if(isInAppBrowser()||isStandalone()){
-  const openHref=(!IOS_UA&&/Android/i.test(navigator.userAgent||''))?androidChromeIntent(cleanTarget):cleanTarget;
-  body=`<p>${esc(isAll?'Open this link in Chrome or Safari, then tap “Add to Home screen” to install DigiMaa Routines.':'Open this link in Chrome or Safari, then tap “Add to Home screen” to add a shortcut for '+((r&&r.name)||'this routine')+'.')}</p><a class="big" id="hsModalBrowser" style="text-align:center;text-decoration:none" href="${esc(openHref)}" target="_blank" rel="noopener">🌐 Open in browser</a><button type="button" id="hsModalCopyUrl" style="width:100%;margin-top:6px">📋 Copy link for browser</button>`;
+ }else if(isInAppBrowser()||isStandalone()||opts.standaloneGuide){
+  const targetUrl=opts.standaloneGuide?childPinUrl(sharedList()[0]||primaryRoutine()):cleanTarget;
+  const openHref=(!IOS_UA&&/Android/i.test(navigator.userAgent||''))?androidChromeIntent(targetUrl):targetUrl;
+  const guideMsg=opts.standaloneGuide
+   ?'DigiMaa is already installed on this device. Open your routines link in Chrome and tap Chrome’s menu (⋮) → “Add to Home screen” → “Create shortcut” to add extra home-screen icons for individual routines.'
+   :(isAll?'Open this link in Chrome or Safari, then tap “Add to Home screen” to install DigiMaa Routines.':'Open this link in Chrome or Safari, then tap “Add to Home screen” to add a shortcut for '+((r&&r.name)||'this routine')+'.');
+  body=`<p>${esc(guideMsg)}</p><a class="big" id="hsModalBrowser" style="text-align:center;text-decoration:none" href="${esc(openHref)}" target="_blank" rel="noopener">🌐 Open in Chrome</a><button type="button" id="hsModalCopyUrl" style="width:100%;margin-top:6px">📋 Copy link for Chrome</button>`;
  }else if(IOS_UA){
   const lead=isAll?'Add all your DigiMaa routines to your Home Screen:':t('hsIOSTitle',{r:(r&&r.name)||'DigiMaa'});
   body=`<div class="hsGuide"><p class="hsLead">${esc(lead)}</p><ol class="hsSteps"><li><div class="hsIcon share" aria-hidden="true"><svg viewBox="0 0 24 24" width="36" height="36"><path fill="#4f46e5" d="M12 3l4 4h-3v8h-2V7H8l4-4zm-7 14h14v2H5v-2z"/></svg></div><div>${esc(t('hsIOS1'))}</div></li><li><div class="hsIcon">＋⬜</div><div>${esc(t('hsIOS2'))}</div></li><li><div class="hsIcon">✓</div><div>${esc(t('hsIOS3'))}</div></li></ol></div>`;
  }else if(canPrompt){
   body=`<p>${esc(title)}</p><button type="button" class="big" id="hsModalInstall">📲 ${esc(t('hsAdd'))}</button>`;
  }else{
-  body=`<p>${esc(isAll?'In Chrome’s menu (⋮), tap “Add to Home screen” → “Install” (or “Create shortcut”) to add DigiMaa Routines.':'In Chrome’s menu (⋮), tap “Add to Home screen” → “Create shortcut” to add an icon for '+((r&&r.name)||'this routine')+'.')}</p>`;
+  body=`<p>${esc(isAll?'If DigiMaa is already installed, Chrome only allows one installed app per site — tap Chrome’s menu (⋮) → “Add to Home screen” → “Create shortcut” to add DigiMaa Routines to your home screen.':'Android Chrome allows one direct app install per site. To add an icon for '+((r&&r.name)||'this routine')+', tap Chrome’s menu (⋮) → “Add to Home screen” → “Create shortcut”.')}</p>`;
  }
  m.innerHTML=`<div class="askIn hsModalIn"><div class="hsModalHead"><h3>${esc(title)}</h3><button type="button" class="hsCloseBtn" id="hsModalX" aria-label="Close">✕</button></div>${iconHtml}${body}<button type="button" class="big askNo" id="hsModalClose">Close</button></div>`;
  document.body.appendChild(m);
@@ -925,10 +998,15 @@ async function routeLaunch(url){const{id,data,share,child,single}=await extractP
  let imported=false;
  const wantChild=!!(share||child);
  if(data&&data.r){
-  if(share||child){ // parent→child / packed link: always import (ask if something different already exists)
+  if(share||child){ // parent→child / packed link: auto-sync cleanly in standalone Child app; otherwise import (confirm only if steps differ)
    const ex=allR()[rid];const different=ex&&JSON.stringify(ex.steps)!==JSON.stringify((data.r.steps||[]));
-   if(ex&&different&&!confirm(t('loadFromParent'))){if(wantChild){enableChildMode();if(ex){ex.fromShare=true;const R=allR();R[rid]=ex;saveR(R)}}}
-   else imported=!!importSetup(data,rid,wantChild,{single});
+   if(isStandalone()&&!single){
+    imported=!!importSetup(data,rid,wantChild,{single:false});
+   }else if(ex&&different&&!confirm(t('loadFromParent'))){
+    if(wantChild){enableChildMode();if(ex){ex.fromShare=true;const R=allR();R[rid]=ex;saveR(R)}}
+   }else{
+    imported=!!importSetup(data,rid,wantChild,{single});
+   }
   }else if(empty||!allR()[rid])imported=!!importSetup(data,rid,false,{single})}
  if(wantChild)enableChildMode();
  const r=allR()[rid];if(!r)return false;
@@ -948,18 +1026,22 @@ async function routeLaunch(url){const{id,data,share,child,single}=await extractP
   setHeadFor(null,{all:true});
   childHome();
   openHomeScreenModal(null,{all:true});return true}
- // v1.3.5 (#8/#9): Individual routine Home Screen icon (?single=1) runs in isolated single-routine mode
+ // v1.3.7 (#5): Individual routine Home Screen icon (?single=1) ALWAYS opens that routine directly, even if another session was open
  if(single){
+  if(active){active=false;paused=false;greetingPhase=false;run++;clr();Speech.stopSpeaking();Speech.pauseListening();releaseWake()}
   SINGLE_RID=rid;SINGLE_ROUTINE=r;
   if(wantChild)enableChildMode();
   setHeadFor(r,{single:true});
   start(rid,'single');return true}
- // v1.2.18+: Shared links ALWAYS open directly on the simpler routines page (Simple mode) — never the intermediate setup page
+ SINGLE_RID=null;SINGLE_ROUTINE=null;
+ // v1.2.18+ & v1.3.7 (#4): Shared links open Simple mode and auto-sync updated routines in standalone Child app
  if(share||child||imported||!!data||isChildMode()){
   enableChildMode();
   if(!NATIVE&&!pinUrlKeep(r))history.replaceState(null,'',childPinUrl(r));
   setHeadFor(null,{all:true});
-  childHome();return true}
+  childHome();
+  if(imported&&isStandalone())toast('Routines updated!');
+  return true}
  // Standalone / native parent pin → start directly
  if(NATIVE||isStandalone()){start(rid);return true}
  setHeadFor(r);$('lIcon').style.background=r.color;$('lIcon').textContent=r.emoji;$('lName').textContent=r.name;$('lStart').onclick=()=>start(rid);show('launch');return true}
@@ -971,15 +1053,17 @@ let TEMP_C=null;
 function regionFromDevice(){for(const l of [...(navigator.languages||[]),navigator.language,Intl.DateTimeFormat().resolvedOptions().locale]){try{const r=new Intl.Locale(l).maximize().region;if(r&&/^[A-Z]{2}$/.test(r))return r}catch(e){}}return null}
 function useF(){const o=setting('tempUnit','auto');if(o==='F')return true;if(o==='C')return false;const ci=setting('city',null);const c=(ci&&ci.cc)||setting('country',null)||regionFromDevice();return F_COUNTRIES.includes(c)}
 function timeoutFetch(url,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);return fetch(url,{signal:c.signal,cache:'no-store',credentials:'omit'}).finally(()=>clearTimeout(t))}
-// v1.3.5 (#4): on native Capacitor (Android/iOS), prefer CapacitorHttp first (never blocked by WebView CORS/TLS quirks) with fetch fallback
+// v1.3.7 (DM-079): on native Capacitor (Android/iOS), prefer CapacitorHttp with explicit Accept & User-Agent headers and responseType:'json' (handles both parsed object & JSON string), with fetch fallback
 async function fetchJson(url,ms){
- const CH=NATIVE&&Cap&&Cap.Plugins&&Cap.Plugins.CapacitorHttp;
+ const cap=window.Capacitor,isNat=!!(cap&&cap.isNativePlatform&&cap.isNativePlatform()),CH=isNat&&((cap.Plugins&&cap.Plugins.CapacitorHttp)||cap.CapacitorHttp);
+ const hdrs={'Accept':'application/json','User-Agent':'DigiMaa/1.3.7 (https://digimaa.app)'};
  if(CH){
   try{
+   const reqOpts={url,connectTimeout:ms,readTimeout:ms,responseType:'json',headers:hdrs};
    const r=typeof CH.get==='function'
-    ?await CH.get({url,connectTimeout:ms,readTimeout:ms})
-    :(typeof CH.request==='function'?await CH.request({method:'GET',url,connectTimeout:ms,readTimeout:ms}):null);
-   if(r&&r.status>=200&&r.status<300){
+    ?await CH.get(reqOpts)
+    :(typeof CH.request==='function'?await CH.request(Object.assign({method:'GET'},reqOpts)):null);
+   if(r&&r.status>=200&&r.status<300&&r.data!=null){
     const data=typeof r.data==='string'?JSON.parse(r.data):r.data;
     if(data&&typeof data==='object')return data;
    }
@@ -1053,23 +1137,48 @@ async function setCity(v){v=String(v||'').trim();const reqId=++_cityReq;hideCity
 // Forecast for the parent's city (cached 1 h). Cold → jacket, rain → raincoat/umbrella, hot → light clothes, sunscreen, water.
 let WX=null,_wxFlight=null,_wxFlightKey='';
 const RAIN_CODES=[51,53,55,56,57,61,63,65,66,67,80,81,82,95,96,99];
-function parseWx(d){const c=d&&d.current,y=d&&d.daily;if(!c||typeof c.temperature_2m!=='number')return null;
- const pp=y&&y.precipitation_probability_max&&y.precipitation_probability_max[0],tm=y&&y.temperature_2m_max&&y.temperature_2m_max[0];
- return {t:c.temperature_2m,tmax:typeof tm==='number'?tm:c.temperature_2m,rain:(typeof pp==='number'&&pp>=50)||(+c.precipitation>0.1)||RAIN_CODES.includes(+c.weather_code)}}
+function parseWx(d){const c=d&&d.current,y=d&&d.daily;const tNow=c&&c.temperature_2m!=null?Number(c.temperature_2m):NaN;if(!Number.isFinite(tNow))return null;
+ const ppRaw=y&&y.precipitation_probability_max&&y.precipitation_probability_max[0],tmRaw=y&&y.temperature_2m_max&&y.temperature_2m_max[0];
+ const pp=ppRaw!=null?Number(ppRaw):NaN,tm=tmRaw!=null?Number(tmRaw):NaN;
+ return {t:tNow,tmax:Number.isFinite(tm)?tm:tNow,rain:(Number.isFinite(pp)&&pp>=50)||(Number(c.precipitation)>0.1)||RAIN_CODES.includes(Number(c.weather_code))}}
+function parseMetNoWx(d){
+ const ts=d&&d.properties&&Array.isArray(d.properties.timeseries)?d.properties.timeseries:null;
+ if(!ts||!ts.length)return null;
+ const cur=ts[0]&&ts[0].data,inst=cur&&cur.instant&&cur.instant.details;
+ const tNow=inst&&inst.air_temperature!=null?Number(inst.air_temperature):NaN;
+ if(!Number.isFinite(tNow))return null;
+ let tmax=tNow,rain=false;
+ for(let k=0;k<Math.min(12,ts.length);k++){
+  const row=ts[k]&&ts[k].data;
+  const rt=row&&row.instant&&row.instant.details&&row.instant.details.air_temperature;
+  if(rt!=null&&Number.isFinite(Number(rt))&&Number(rt)>tmax)tmax=Number(rt);
+  const n1=row&&(row.next_1_hours||row.next_6_hours);
+  const sym=String((n1&&n1.summary&&n1.summary.symbol_code)||'').toLowerCase();
+  const prec=Number((n1&&n1.details&&n1.details.precipitation_amount)||0);
+  if(prec>0.2||/rain|sleet|snow|thunder|drizzle|shower/.test(sym))rain=true;
+ }
+ return {t:tNow,tmax,rain};
+}
 function getWeather(force){
  if(typeof navigator!=='undefined'&&navigator.onLine===false){WX=null;TEMP_C=null;return Promise.resolve(null)}
  const c=setting('city',null);if(!okCity(c)){WX=null;TEMP_C=null;return Promise.resolve(null)}
- const key=(+c.lat).toFixed(2)+','+(+c.lon).toFixed(2);
+ const lat=(+c.lat).toFixed(2),lon=(+c.lon).toFixed(2),key=lat+','+lon;
  if(!force&&WX&&WX.key===key&&Date.now()-WX.at<36e5)return Promise.resolve(WX);
  if(_wxFlight&&_wxFlightKey===key)return _wxFlight;
- const url=`https://api.open-meteo.com/v1/forecast?latitude=${(+c.lat).toFixed(2)}&longitude=${(+c.lon).toFixed(2)}&current=temperature_2m,precipitation,weather_code&daily=temperature_2m_max,precipitation_probability_max&forecast_days=1&timezone=auto`;
+ const omUrl=`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,precipitation,weather_code&daily=temperature_2m_max,precipitation_probability_max&forecast_days=1&timezone=auto`;
+ const metUrl=`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${lat}&lon=${lon}`;
  _wxFlightKey=key;
  _wxFlight=(async()=>{
   for(let attempt=0;attempt<2;attempt++){
    try{
-    const d=await fetchJson(url,6000);
+    const d=await fetchJson(omUrl,5500);
     const w=parseWx(d);
     if(w){WX=Object.assign(w,{at:Date.now(),key});TEMP_C=w.t;return WX}
+   }catch(e){}
+   try{
+    const d2=await fetchJson(metUrl,5500);
+    const w2=parseMetNoWx(d2);
+    if(w2){WX=Object.assign(w2,{at:Date.now(),key});TEMP_C=w2.t;return WX}
    }catch(e){}
    if(attempt===0&&!(typeof navigator!=='undefined'&&navigator.onLine===false))await new Promise(r=>setTimeout(r,350));
   }
@@ -1253,7 +1362,13 @@ const Chime={a:null,urls:{},last:'',
  stop(){try{if(this.a){this.a.pause();this.a.currentTime=0}}catch(e){}},
  random(){const ks=['soft','strong','bell','whistle','drum','ding','boing'].filter(k=>k!==this.last);const k=ks[Math.floor(Math.random()*ks.length)];this.last=k;
   this.play(k,.35+Math.random()*.65);return k}};
-Speech.onListenReady=()=>Chime.playListenCue();
+Speech.onListenReady=(info)=>{
+ if(active&&!paused&&!finished&&!greetingPhase&&voice&&!(steps[i]&&steps[i]._sh)){
+  const st=$('status');
+  if(st&&!st.textContent)st.textContent='🎤 Listening…';
+ }
+ if(!(info&&info.nativeCuePlayed))Chime.playListenCue();
+};
 const nagLang=()=>String((RS&&RS.tts)||'en').slice(0,2).toLowerCase();
 const NS=k=>(RS&&RS[k]!=null)?RS[k]:(typeof I18N!=='undefined'&&I18N.en[k]!=null?I18N.en[k]:null);
 function nagWho(){try{return String(spokenKidName((R&&R.kid)||activeKid())||'').trim()}catch(e){return''}}
@@ -1433,16 +1548,28 @@ function setPausedUI(on){const p=$('pauseBtn');if(p){p.textContent=on?'▶ '+RS.
  bn.textContent='⏸ '+(RS.paused||'Paused');bn.hidden=!on;$('run').classList.toggle('isPaused',!!on)}
 function finishUI(on){const b=$('doneBtn');if(b){b.textContent=on?'✓ '+(RS.completed||'Completed'):RS.done;b.classList.toggle('completed',!!on);b.disabled=!!on;b.style.opacity=''}
  const h=$('homeBtn');if(h){h.hidden=!on;h.textContent='🏠 '+(RS.homeB||'Home')}
- const ck=$('caregiverCheckinBtn');
- if(ck){
+ const ck=$('caregiverCheckinBtn'),ckEm=$('caregiverEmailBtn');
+ if(ck||ckEm){
   if(on&&R){
    const cg=getCaregiver(R.kid||activeKid());
-   const href=buildCaregiverHref(cg,R);
-   if(href){
-    ck.hidden=false;ck.href=href;ck.dataset.href=href;
-    ck.textContent='💬 Let '+(cg.name||'caregiver')+' know I finished';
-   }else{ck.hidden=true;ck.removeAttribute('href');delete ck.dataset.href}
-  }else{ck.hidden=true;ck.removeAttribute('href');delete ck.dataset.href}
+   const links=buildCaregiverLinks(cg,R);
+   const who=cg.name||'caregiver';
+   if(ck){
+    if(links.sms){
+     ck.hidden=false;ck.href=links.sms;ck.dataset.href=links.sms;
+     ck.textContent=links.email?('💬 Text '+who):('💬 Let '+who+' know I finished');
+    }else{ck.hidden=true;ck.removeAttribute('href');delete ck.dataset.href}
+   }
+   if(ckEm){
+    if(links.email){
+     ckEm.hidden=false;ckEm.href=links.email;ckEm.dataset.href=links.email;
+     ckEm.textContent=links.sms?('✉️ Email '+who):('✉️ Let '+who+' know I finished');
+    }else{ckEm.hidden=true;ckEm.removeAttribute('href');delete ckEm.dataset.href}
+   }
+  }else{
+   if(ck){ck.hidden=true;ck.removeAttribute('href');delete ck.dataset.href}
+   if(ckEm){ckEm.hidden=true;ckEm.removeAttribute('href');delete ckEm.dataset.href}
+  }
  }
  const p=$('pauseBtn');if(p)p.disabled=!!on;if(on)setPausedUI(false)}
 function askYesNo(q,yes,no,danger){return new Promise(res=>{let m=$('askBox');if(m)m.remove();m=document.createElement('div');m.id='askBox';m.className='askBox';
@@ -1535,7 +1662,7 @@ $('erSave').onclick=()=>{collectSteps($('erSteps'),EDR);const nm=capFirst($('erN
  if(isDuplicateRoutineName(nm,EDR.kid||activeKid(),EDR.id)){
   $('erName').classList.add('inputErr');$('erName').focus();
   if($('erNameErr')){$('erNameErr').textContent=DUP_ROUTINE_MSG;$('erNameErr').hidden=false}
-  toast(DUP_ROUTINE_MSG);return;
+  return;
  }
  EDR.name=nm;EDR.doneBy=$('erDoneBy').value;const sc=readSchedEditor();if(sc)EDR.sched=sc;const R=allR();R[EDR.id]=EDR;saveR(R);syncAllSchedules(!!(sc&&sc.on));showHSAfterSave(allR()[EDR.id])};
 $('erHS').onclick=()=>$('erSave').onclick();
@@ -1581,6 +1708,15 @@ function armStandaloneUpdateChecks(){
  if(await ensureFreshShell())return;
  armStandaloneUpdateChecks();
  migrateChildMode();wireParentEscape();
+ let _lastRoutedHref=location.href;
+ const _checkUrlRoute=()=>{if(location.href!==_lastRoutedHref){_lastRoutedHref=location.href;routeLaunch(location.href)}};
+ window.addEventListener('hashchange',_checkUrlRoute);
+ window.addEventListener('popstate',_checkUrlRoute);
+ window.addEventListener('focus',_checkUrlRoute);
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')_checkUrlRoute()});
+ if(window.launchQueue&&typeof window.launchQueue.setConsumer==='function'){
+  try{window.launchQueue.setConsumer(lp=>{if(lp&&lp.targetURL){_lastRoutedHref=lp.targetURL;routeLaunch(lp.targetURL)}})}catch(e){}
+ }
  const launched=await routeLaunch(location.href);
  migrateChildMode(); // again after import flags
  await SUB.init();applyLang();paintVer();wireParentEscape();getWeather();
@@ -1601,3 +1737,4 @@ function armStandaloneUpdateChecks(){
   if(!LS.get('setupDone',false))return startWizard(false)} 
  home();
 })();
+window._dmTest={fetchJson,parseWx,parseMetNoWx,getWeather,validateCaregiverName,validateCaregiverPhone,validateCaregiverEmail,getCaregiver,saveCaregiver,buildCaregiverLinks,routeLaunch};
