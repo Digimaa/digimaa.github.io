@@ -1,5 +1,5 @@
 // DigiMaa – onboarding wizard, multi-routine home, per-routine launch, runner, editor. © DigiMaa, LLC
-const APP_VER='1.3.5';
+const APP_VER='1.3.6';
 // v1.2.17 (COSD-14): v1.0 is English-only. Set ENABLE_MULTI_LANG=true to bring back all 16 languages in v1.1.
 // All language packs, translations, TTS/voice maps stay in the i18n*.js files untouched.
 const ENABLE_MULTI_LANG=false;
@@ -1161,7 +1161,7 @@ const SHOWER_RE=/shower|ducha|douche|dusch|chuveiro|doccia|शावर|नह�
 const SH_CONT_RE=/\b(soap|rinse|shampoo|conditioner|scrub|wash (your |my )?(hair|body|face)|turn (off )?the water|turn off the (water|shower))\b/i;
 const SH_OUT_RE=/\b(get|step|come|climb) out\b/i;
 const SH_MIN=450,SH_GAP=30,SH_OUT_GAP=60;
-const SH_EN={shSoap:"Put soap all over your body.",shRinse:"Rinse off all the soap.",shFace:"Wash your face.",shOff:"Turn the water all the way off.",shOut:"Step out of the shower carefully.",shNote:"🚿 Leave the phone outside the shower. Shower steps are timed; Done comes back when you are out."};
+const SH_EN={shSoap:"Put soap all over your body.",shRinse:"Rinse off all the soap.",shFace:"Wash your face.",shOff:"Turn the water all the way off.",shOut:"Step out of the shower carefully.",shNote:"🚿 Shower steps are timed automatically. Tap Done to move ahead, or Skip shower if already done."};
 const shT=k=>(RS&&RS[k])||SH_EN[k];
 function prepShower(list){const out=[];let inBlock=false;
  for(let k=0;k<list.length;k++){const x=list[k],tx=String((x&&x.text)||'');
@@ -1184,7 +1184,10 @@ function prepShower(list){const out=[];let inBlock=false;
   else x._phases=[[T(x),wSet||90]]}
  return out}
 let shPos=null,shTok=0; // {i,ph} so Pause/Repeat resume the same shower phase instead of skipping ahead
-function doneUI(x){const b=$('doneBtn');if(!b)return;const off=!!(x&&x._sh);b.disabled=off;b.style.opacity=off?'.35':'';
+function doneUI(x){const b=$('doneBtn');if(!b)return;const off=!!(x&&x._sh);
+ // v1.3.6: touch Done stays enabled during timed shower steps (voice "done" is still ignored in heard()); Skip shower only inside the timed block
+ if(!finished){b.disabled=false;b.style.opacity=''}
+ const sk=$('skipShowerBtn');if(sk)sk.hidden=!off;
  if(off)$('status').textContent=shT('shNote');else if($('status').textContent===shT('shNote'))$('status').textContent=''}
 function runShower(me,r,intro){const x=steps[me],P=x._phases,tok=++shTok,live=()=>i===me&&r===run&&tok===shTok;if(!shPos||shPos.i!==me)shPos={i:me,ph:0};
  const phase=async(first)=>{if(!live())return;const ph=shPos.ph;if(ph>=P.length){shPos=null;return next()}
@@ -1195,7 +1198,12 @@ function runShower(me,r,intro){const x=steps[me],P=x._phases,tok=++shTok,live=()
  phase(true)}
 function shExitLoop(me,r){const x=steps[me],tok=++shTok,live=()=>i===me&&r===run&&tok===shTok,again=()=>later(SH_OUT_GAP*1000,async()=>{if(!live())return;await say(stepPrompt(T(x)));if(live())again()});again()}
 function userDone(){if(finished)return;if(active&&paused){Speech.speak(pausedMsg());const bn=$('pausedBanner');if(bn){bn.classList.remove('pulse');void bn.offsetWidth;bn.classList.add('pulse')}return}
- if(active&&!paused&&!greetingPhase&&steps[i]&&steps[i]._sh)return; // no Done inside the shower
+ if(active&&!paused&&!greetingPhase&&steps[i]&&steps[i]._sh){ // v1.3.6: touch Done moves ahead one shower phase (voice never gets here: heard() ignores _sh)
+  const x=steps[i],P=x._phases||[];shTok++;clr();Speech.stopSpeaking();haptic('light');
+  if(!shPos||shPos.i!==i)shPos={i,ph:0};
+  shPos.ph++;
+  if(shPos.ph>=P.length){shPos=null;return next()}
+  return runShower(i,run,'')}
  _lastNegAt=0;Speech._consumed='';Speech._negSeenAt=0; // v1.3.3: next step starts fresh
  haptic('light');$('status').textContent='';if(voice)Speech.pauseListening();
  if(typeof Adapt!=='undefined'){if(active&&!paused&&!greetingPhase&&adaptable(steps[i]))Adapt.done();else if(!paused)Adapt.abandon()}
@@ -1409,6 +1417,14 @@ function heard(x,gen){x=(x||'').trim();if(!active||paused||greetingPhase)return;
   if(age<(bare?NEG_HOLD_MS:NEG_HOLD_PHRASE_MS))return;
   userDone()}}
 $('doneBtn').onclick=()=>userDone();
+// v1.3.6: Skip shower — leave the timed shower block and go straight to "Step out of the shower carefully." (or the next step after it)
+function skipShower(){if(finished||!active||greetingPhase)return;
+ if(paused){Speech.speak(pausedMsg());const bn=$('pausedBanner');if(bn){bn.classList.remove('pulse');void bn.offsetWidth;bn.classList.add('pulse')}return}
+ if(!(steps[i]&&steps[i]._sh))return;
+ shTok++;shPos=null;clr();Speech.stopSpeaking();haptic('light');
+ while(i+1<steps.length&&steps[i+1]&&steps[i+1]._sh)i++; // also pass any further contiguous timed shower steps
+ next()}
+if($('skipShowerBtn'))$('skipShowerBtn').onclick=()=>skipShower();
 // v1.2.15: completion screen (Completed + Home, Back/Repeat work), clear paused state, and "Are you sure?" before Stop
 let finished=false;
 const pausedMsg=()=>String(RS.pausedSay||'').split('{r}').join(RS.resume||'');
@@ -1450,7 +1466,10 @@ document.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{const c=b.d
  if(finished){if(c==='repeat'){Speech.stopSpeaking();return Speech.speak(R.calm?RS.night:RS.finish)}if(c==='back')return backFromFinish();return}
  if(!active)return;
  if(c==='repeat'){if(paused)return Speech.speak(pausedMsg());if(greetingPhase)return showGreeting(false);return step('')}
- if(c==='back'){if(paused)return Speech.speak(pausedMsg());if(greetingPhase)return exitRunBack();if(i===0)return showGreeting(false);i=Math.max(0,i-1);shPos=null;return step('')}
+ if(c==='back'){if(paused)return Speech.speak(pausedMsg());if(greetingPhase)return exitRunBack();if(i===0)return showGreeting(false);
+  // v1.3.6: inside a timed shower step, Back goes back one shower phase at a time; only from phase 0 does it leave to the previous step
+  if(steps[i]&&steps[i]._sh&&shPos&&shPos.i===i&&shPos.ph>0){shTok++;clr();Speech.stopSpeaking();shPos.ph--;return runShower(i,run,'')}
+  i=Math.max(0,i-1);shPos=null;return step('')}
  if(c==='pause'){paused=!paused;setPausedUI(paused);if(paused){pauseStepTimer();clr();Speech.stopSpeaking();await Speech.pauseListening();if(typeof Adapt!=='undefined')Adapt.pause();const my=run;setTimeout(()=>{if(paused&&active&&run===my)Speech.speak(pausedMsg())},200)}else{if(typeof Adapt!=='undefined')Adapt.resume();run++;step('',true)}}});
 $('homeBtn').onclick=()=>leaveRun();
 let wake;async function keepAwake(){try{if(NP('KeepAwake'))return NP('KeepAwake').keepAwake();if('wakeLock'in navigator)wake=await navigator.wakeLock.request('screen')}catch(e){}}

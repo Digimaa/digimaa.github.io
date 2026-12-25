@@ -211,3 +211,8 @@ header{position:sticky;top:0;z-index:40;padding:calc(12px + env(safe-area-inset-
 .vcCancelBtn{background:#fff;color:#64748b;border-color:#cbd5e1}
 .vcPlayBtn.playing{background:#4f46e5;color:#fff;border-color:#4f46e5}
 .fvAddBtn{margin-top:8px;width:100%;font-size:.92em;padding:9px 12px;border:1px dashed #a5b4fc;background:#f8f9ff;color:#4338ca;font-weight:600;border-radius:12px}
+
+/* v1.3.6: Skip shower (shown only during timed shower steps) */
+.skipShowerBtn{background:#0e7490;color:#fff;font-size:1.4em;padding:18px;margin-top:12px;font-weight:700;border-radius:16px}
+.skipShowerBtn[hidden]{display:none}
+#run.isPaused .skipShowerBtn{opacity:.6}

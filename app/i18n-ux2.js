@@ -27,7 +27,7 @@ I18N.en.askResendT="Almost ready!";I18N.en.askResendB="Ask the person who set up
 // Shower safety (v1.2.6): timed in-shower reminders (phone stays outside; no Done inside the shower). Order = SHK.
 const SHK=['shSoap','shRinse','shFace','shOff','shOut','shNote'];
 const SHT={
-en:["Put soap all over your body.","Rinse off all the soap.","Wash your face.","Turn the water all the way off.","Step out of the shower carefully.","🚿 Leave the phone outside the shower. Shower steps are timed; Done comes back when you are out."],
+en:["Put soap all over your body.","Rinse off all the soap.","Wash your face.","Turn the water all the way off.","Step out of the shower carefully.","🚿 Shower steps are timed automatically. Tap Done to move ahead, or Skip shower if already done."],
 es:["Ponte jabón por todo el cuerpo.","Enjuágate todo el jabón.","Lávate la cara.","Cierra el agua del todo.","Sal de la ducha con cuidado.","🚿 Deja el teléfono fuera de la ducha. Los pasos de la ducha van con tiempo; Listo vuelve cuando salgas."],
 fr:["Mets du savon sur tout ton corps.","Rince bien tout le savon.","Lave-toi le visage.","Ferme complètement l'eau.","Sors de la douche prudemment.","🚿 Laisse le téléphone hors de la douche. Les étapes de la douche sont minutées ; Fini revient quand tu es sorti."],
 de:["Seif deinen ganzen Körper ein.","Spül die ganze Seife ab.","Wasch dein Gesicht.","Dreh das Wasser ganz zu.","Steig vorsichtig aus der Dusche.","🚿 Lass das Handy außerhalb der Dusche. Die Duschschritte laufen nach Zeit; Fertig kommt zurück, wenn du draußen bist."],
